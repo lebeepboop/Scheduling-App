@@ -8,20 +8,57 @@ export const config = {
 };
 
 // POST /api/parse
-// Body: { text?: string, file?: { base64, mediaType }, save?: boolean, user_id?: string }
-// file.mediaType can be "application/pdf" or an image type (roster screenshot).
-// Returns the parsed events for the student to review. If save=true, also writes
-// them to the events table (the "confirm" step from the Review page).
+// Two modes:
+// 1. { text?, file? }            → parse with ILMU, return events for review (no save)
+// 2. { save: true, events: [...] } → save already-confirmed events to Supabase
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
-  const { text, file, save, user_id } = req.body as {
+  const { text, file, save, events: confirmedEvents } = req.body as {
     text?: string;
     file?: { base64: string; mediaType: string };
     save?: boolean;
-    user_id?: string;
+    events?: Event[];
   };
 
+  // --- Save mode: the review page sends confirmed events; no ILMU call needed ---
+  if (save) {
+    if (!Array.isArray(confirmedEvents) || confirmedEvents.length === 0) {
+      return res.status(400).json({ error: "No events to save" });
+    }
+    // Server-side sanity check — never trust client rows blindly
+    const valid = confirmedEvents.filter(
+      (e) =>
+        (e.kind === "class" || e.kind === "shift") &&
+        !!e.title &&
+        /^\d{4}-\d{2}-\d{2}$/.test(e.date ?? "") &&
+        /^\d{2}:\d{2}$/.test(e.start_time ?? "") &&
+        /^\d{2}:\d{2}$/.test(e.end_time ?? ""),
+    );
+    if (valid.length === 0) {
+      return res.status(400).json({ error: "Events failed validation (bad date/time format)" });
+    }
+    try {
+      const rows = valid.map((e) => ({
+        kind: e.kind,
+        title: e.title,
+        location: e.location ?? null,
+        date: e.date,
+        start_time: e.start_time,
+        end_time: e.end_time,
+        raw_source: (text ?? "").slice(0, 2000) || null,
+        user_id: null, // Module 2: take from Supabase auth session instead
+      }));
+      const { data, error } = await supabaseServer().from("events").insert(rows).select();
+      if (error) return res.status(500).json({ error: `Failed to save: ${error.message}` });
+      return res.status(200).json({ events: data, saved: data.length });
+    } catch (err: any) {
+      console.error("parse endpoint save:", err);
+      return res.status(500).json({ error: err.message ?? "Save failed" });
+    }
+  }
+
+  // --- Parse mode ---
   if (!text && !file) {
     return res.status(400).json({ error: "Provide text or a file to parse" });
   }
@@ -34,21 +71,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     const parsed = await parseSchedule(parseScheduleBlocks(text, file));
 
-    if (!save) {
-      return res.status(200).json({ events: parsed });
-    }
-
-    // Save confirmed events. Module 2 owns the events table + Supabase auth;
-    // until that lands we accept user_id from the client.
-    const rows: Event[] = parsed.map((e) => ({
-      ...e,
-      user_id: user_id ?? null,
-      raw_source: (text ?? "").slice(0, 2000) || undefined,
-    }));
-    const { data, error } = await supabaseServer().from("events").insert(rows).select();
-    if (error) return res.status(500).json({ error: `Failed to save: ${error.message}` });
-
-    return res.status(200).json({ events: data, saved: data.length });
+    return res.status(200).json({ events: parsed });
   } catch (err: any) {
     console.error("parse endpoint:", err);
     res.status(500).json({ error: err.message ?? "Parsing failed" });

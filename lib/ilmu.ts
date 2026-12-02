@@ -23,14 +23,12 @@ export async function askIlmu(
   { maxTokens = 4000 }: { maxTokens?: number } = {},
 ): Promise<string> {
   const apiKey = process.env.ILMU_API_KEY ?? process.env.ANTHROPIC_API_KEY;
-  // ILMU_API_BASE_URL (from .env.local) wins; ignore a stale ILMU_BASE_URL from the shell.
+  // Dedicated name — do NOT use ILMU_BASE_URL, the ILMU CLI sets that var globally
+  // (https://ilmu.invalid) and it would override .env.local.
   const baseUrl = (
     process.env.ILMU_API_BASE_URL ??
-    process.env.ILMU_BASE_URL ??
-    "https://api.ilmu.ai"
-  )
-    .replace(/\/$/, "")
-    .replace(/ilmu\.invalid$/, "api.ilmu.ai");
+    "https://api.ilmu.ai/anthropic"
+  ).replace(/\/$/, "");
   if (!apiKey) throw new Error("ILMU_API_KEY is not set in .env.local");
 
   const res = await fetch(`${baseUrl}/v1/messages`, {
@@ -90,6 +88,45 @@ export interface ParsedEvent {
   end_time: string;
 }
 
+// Flatten the day-grouped roster shape:
+// [{ date, shifts: [{ staff, time: "1130AM - 730PM", note?, location? }] }]
+function flattenDayGroups(days: any[]): ParsedEvent[] {
+  const out: ParsedEvent[] = [];
+  for (const day of days) {
+    const date = day?.date;
+    if (!date || !Array.isArray(day.shifts)) continue;
+    for (const s of day.shifts) {
+      if (!s?.staff || !s?.time) continue; // null time = OFF cell
+      const t = String(s.time).toUpperCase().replace(/\s+/g, " ");
+      const range = t.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?\s*[-–]\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?/);
+      if (!range) continue;
+      const to24 = (h: string, min: string | undefined, ampm?: string): string => {
+        let hh = parseInt(h, 10);
+        const mm = min ? String(parseInt(min, 10)).padStart(2, "0") : "00";
+        let ap = ampm?.toUpperCase();
+        // Roster shorthand "1130AM - 730PM": the range's AM/PM applies to both ends contextually.
+        if (!ap) ap = hh >= 8 ? "AM" : "PM"; // 11 => 11AM; 6 => 6PM (work hours)
+        if (ap === "PM" && hh < 12) hh += 12;
+        if (ap === "AM" && hh === 12) hh = 0;
+        return String(hh).padStart(2, "0") + ":" + mm;
+      };
+      const start = to24(range[1], range[2], range[3]);
+      const end = to24(range[4], range[5], range[6]);
+      const staff = String(s.staff).toUpperCase();
+      const notes = s.note ? ` (${s.note})` : "";
+      out.push({
+        kind: "shift",
+        title: `${staff} — Shift${notes}`,
+        location: s.location ?? undefined,
+        date,
+        start_time: start,
+        end_time: end,
+      });
+    }
+  }
+  return out;
+}
+
 const PARSE_SYSTEM = `You are ILMU, a scheduling assistant for Malaysian working students.
 Extract every scheduled event from the user's input. Input may be a university timetable (classes)
 or a work roster (shifts), as text, PDF, or a screenshot.
@@ -145,15 +182,31 @@ export async function parseSchedule(
     blocks,
     { maxTokens: 8000 },
   );
-  // Models sometimes wrap the array in an object like {"events": [...]} — unwrap it.
-  const events = Array.isArray(parsed)
-    ? parsed
-    : Array.isArray((parsed as any)?.events)
-      ? (parsed as any).events
-      : Array.isArray((parsed as any)?.schedule)
-        ? (parsed as any).schedule
-        : null;
-  if (!events) throw new Error("ILMU returned a non-array result");
+  // Models vary in output shape between runs. Accept the flat event array, and also
+  // normalize two common nested shapes:
+  //   {"events": [...]} / {"schedule": [...]}
+  //   [{"date": "...", "shifts": [{"staff": "CARMEN", "time": "6PM-11PM", ...}]}]
+  let events: ParsedEvent[] = [];
+  if (Array.isArray(parsed)) {
+    events = parsed as ParsedEvent[];
+  } else if (Array.isArray((parsed as any)?.events)) {
+    events = (parsed as any).events;
+  } else if (Array.isArray((parsed as any)?.schedule)) {
+    events = (parsed as any).schedule;
+  } else if (Array.isArray(parsed) === false && typeof parsed === "object") {
+    // day-grouped shape: flatten each date's shifts into events
+    const days = (parsed as any).days ?? (parsed as any).roster ?? (parsed as any).schedule_days;
+    if (Array.isArray(days)) events = flattenDayGroups(days);
+  }
+  // Also handle the day-grouped shape returned AS an array of day objects
+  if (events.length === 0 && Array.isArray(parsed) && parsed.length && (parsed[0] as any)?.shifts) {
+    events = flattenDayGroups(parsed);
+  }
+  if (events.length === 0 && !Array.isArray(parsed)) {
+    const days = (parsed as any)?.days;
+    if (Array.isArray(days)) events = flattenDayGroups(days);
+  }
+  if (events.length === 0) throw new Error("ILMU returned a non-array result");
   // Sanity-check each event so bad rows never reach the review page
   const rows = events as ParsedEvent[];
   return rows.filter(

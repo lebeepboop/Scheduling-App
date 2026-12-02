@@ -87,8 +87,6 @@ export default function ReviewPage() {
         body: JSON.stringify({
           text: source,
           save: true,
-          // user_id comes from Supabase auth once Module 2 wires up login;
-          // the endpoint handles the unauthenticated case.
           events: kept.map(({ _keep, ...e }) => e),
         }),
       });
