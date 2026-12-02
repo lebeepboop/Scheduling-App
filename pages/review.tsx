@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
+import type { Session } from "@supabase/supabase-js";
+import { supabaseBrowser } from "@/lib/supabase-browser";
 import type { ParsedEvent } from "@/lib/ilmu";
 
 // Review page: the student checks and fixes what ILMU read before saving.
@@ -20,8 +22,10 @@ export default function ReviewPage() {
   const [staffNames, setStaffNames] = useState<string[]>([]);
   const [myName, setMyName] = useState<string | null>(null);
   const [showAllStaff, setShowAllStaff] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
 
   useEffect(() => {
+    supabaseBrowser().auth.getSession().then(({ data }) => setSession(data.session));
     const raw = sessionStorage.getItem("pendingEvents");
     if (raw) {
       const parsed = JSON.parse(raw);
@@ -78,12 +82,20 @@ export default function ReviewPage() {
       setError("Nothing selected to save");
       return;
     }
+    if (!session) {
+      // Save mode requires a signed-in user — events land on their calendar via RLS.
+      router.push("/calendar");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const res = await fetch("/api/parse", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
         body: JSON.stringify({
           text: source,
           save: true,
@@ -93,8 +105,7 @@ export default function ReviewPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Save failed");
       sessionStorage.removeItem("pendingEvents");
-      // Module 2's calendar lives at /calendar — for now, back to upload
-      router.push("/");
+      router.push("/calendar");
     } catch (e: any) {
       setError(e.message);
       setBusy(false);

@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { parseSchedule, parseScheduleBlocks } from "@/lib/ilmu";
-import { supabaseServer } from "@/lib/supabase-server";
+import { requireUser } from "@/lib/api-auth";
 import type { Event } from "@/lib/types";
 
 export const config = {
@@ -38,6 +38,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (valid.length === 0) {
       return res.status(400).json({ error: "Events failed validation (bad date/time format)" });
     }
+    // Save as the signed-in user (RLS-scoped client), so imported events
+    // appear on their calendar. Null user_id rows would be hidden by RLS.
+    const auth = await requireUser(req);
+    if (!auth) return res.status(401).json({ error: "Sign in to save events" });
     try {
       const rows = valid.map((e) => ({
         kind: e.kind,
@@ -47,9 +51,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         start_time: e.start_time,
         end_time: e.end_time,
         raw_source: (text ?? "").slice(0, 2000) || null,
-        user_id: null, // Module 2: take from Supabase auth session instead
+        user_id: auth.user.id,
       }));
-      const { data, error } = await supabaseServer().from("events").insert(rows).select();
+      const { data, error } = await auth.client.from("events").insert(rows).select();
       if (error) return res.status(500).json({ error: `Failed to save: ${error.message}` });
       return res.status(200).json({ events: data, saved: data.length });
     } catch (err: any) {
