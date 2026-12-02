@@ -19,11 +19,12 @@ reviews and confirms them.
 
 ```bash
 npm install
-cp .env.example .env.local   # fill in Supabase + Anthropic keys
+cp .env.example .env.local   # fill in ILMU + Supabase keys (see .env.example for guidance)
 npm run dev
 ```
 
-Run `supabase/migrations/001_events.sql` in the Supabase SQL editor.
+Run `supabase/migrations/001_events.sql` in the Supabase SQL editor — skip this if your team
+shares one Supabase project and someone has already run it.
 
 ## Known integration points
 
