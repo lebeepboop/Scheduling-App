@@ -20,8 +20,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   if (req.method === "DELETE") {
-    const { error } = await auth.client.from("events").delete().eq("id", id);
+    const { data, error } = await auth.client.from("events").delete().eq("id", id).select();
     if (error) return res.status(500).json({ error: error.message });
+    if (!data || data.length === 0) return res.status(404).json({ error: "Event not found" });
     return res.status(200).json({ ok: true });
   }
 
@@ -34,7 +35,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     .update(parsed.data)
     .eq("id", id)
     .select()
-    .single();
+    .maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
   if (!data) return res.status(404).json({ error: "Event not found" });
   return res.status(200).json({ event: data });

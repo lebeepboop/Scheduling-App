@@ -82,9 +82,11 @@ export default function ReviewPage() {
       setError("Nothing selected to save");
       return;
     }
-    if (!session) {
-      // Save mode requires a signed-in user — events land on their calendar via RLS.
-      router.push("/calendar");
+    // Fetch a fresh session so an expired token refreshes before the call.
+    const { data: sessionData } = await supabaseBrowser().auth.getSession();
+    const freshSession = sessionData.session;
+    if (!freshSession) {
+      router.push("/calendar?next=/review");
       return;
     }
     setBusy(true);
@@ -94,7 +96,7 @@ export default function ReviewPage() {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          Authorization: `Bearer ${session.access_token}`,
+          Authorization: `Bearer ${freshSession.access_token}`,
         },
         body: JSON.stringify({
           text: source,
@@ -234,6 +236,20 @@ export default function ReviewPage() {
       </details>
 
       {error && <div className="error">{error}</div>}
+
+      {!session && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <strong>Sign in first.</strong>{" "}
+          <span style={{ color: "#555" }}>
+            Your events are saved to your account, so you need to be signed in before saving.
+          </span>
+          <div style={{ marginTop: 12 }}>
+            <button className="btn" onClick={() => router.push("/calendar?next=/review")}>
+              Go to sign in
+            </button>
+          </div>
+        </div>
+      )}
 
       <button className="btn" onClick={save} disabled={busy}>
         {busy ? "Saving…" : `Save ${events.filter((e) => e._keep).length} events to my calendar`}

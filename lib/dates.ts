@@ -1,5 +1,6 @@
-// Week/date helpers for the calendar page. Events store plain local times
-// (Malaysia), so no timezone conversion is needed for display.
+// Week/date helpers for the calendar page. Events store plain Malaysia
+// wall-clock times, so "today" and the current week are computed in
+// Asia/Kuala_Lumpur (UTC+8, no DST) via Intl, never the device timezone.
 
 export const MYT_LABEL = "Asia/Kuala_Lumpur";
 
@@ -12,24 +13,44 @@ export function toIsoDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-// Monday that starts the week containing `date`.
-export function startOfWeek(date: Date): Date {
-  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const shift = (d.getDay() + 6) % 7; // Mon=0 … Sun=6
-  d.setDate(d.getDate() - shift);
-  return d;
+function isoFromUtcMs(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 
-export function addDays(date: Date, days: number): Date {
-  const d = new Date(date);
-  d.setDate(d.getDate() + days);
-  return d;
+function parseIso(iso: string): { y: number; m: number; d: number } {
+  const [y, m, d] = iso.split("-").map(Number);
+  return { y, m, d };
 }
 
-export function weekDays(weekStart: Date): { iso: string; dayName: string }[] {
+// Today's date (YYYY-MM-DD) as seen in Asia/Kuala_Lumpur.
+export function mytTodayIso(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+// Monday of the current week (YYYY-MM-DD) in Asia/Kuala_Lumpur.
+export function mytWeekStartIso(): string {
+  const { y, m, d } = parseIso(mytTodayIso());
+  const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun
+  const shift = (weekday + 6) % 7; // Mon=0 … Sun=6
+  return addDaysIso(mytTodayIso(), -shift);
+}
+
+export function addDaysIso(iso: string, days: number): string {
+  const { y, m, d } = parseIso(iso);
+  return isoFromUtcMs(Date.UTC(y, m - 1, d) + days * 86_400_000);
+}
+
+export function weekDays(weekStartIso: string): { iso: string; dayName: string }[] {
   return Array.from({ length: 7 }, (_, i) => {
-    const d = addDays(weekStart, i);
-    return { iso: toIsoDate(d), dayName: DAY_NAMES[d.getDay()] };
+    const iso = addDaysIso(weekStartIso, i);
+    const { y, m, d } = parseIso(iso);
+    return { iso, dayName: DAY_NAMES[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] };
   });
 }
 
@@ -45,8 +66,15 @@ export function formatRange(start: string, end: string): string {
   return `${formatTime12h(start)}–${formatTime12h(end)}`;
 }
 
-export function formatWeekLabel(weekStart: Date): string {
-  const end = addDays(weekStart, 6);
-  const fmt = (d: Date) => d.toLocaleDateString("en-MY", { day: "numeric", month: "short" });
-  return `${fmt(weekStart)} – ${fmt(end)}`;
+export function formatWeekLabel(weekStartIso: string): string {
+  const endIso = addDaysIso(weekStartIso, 6);
+  const fmt = (iso: string) => {
+    const { y, m, d } = parseIso(iso);
+    return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-MY", {
+      day: "numeric",
+      month: "short",
+      timeZone: "Asia/Kuala_Lumpur",
+    });
+  };
+  return `${fmt(weekStartIso)} – ${fmt(endIso)}`;
 }

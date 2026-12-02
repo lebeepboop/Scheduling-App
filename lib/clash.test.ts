@@ -43,6 +43,56 @@ const tests: [string, () => void][] = [
     assert.equal(overlaps("14:00", "16:00", "13:00", "14:00"), false);
     assert.equal(overlaps("14:00", "16:00", "00:00", "23:59"), true);
   }],
+  ["overnight shift 22:00–02:00 clashes with a class at 01:00 the next morning", () => {
+    const clashes = findClashes([
+      ev("shift", "2026-12-03", "22:00", "02:00"),
+      ev("class", "2026-12-04", "01:00", "02:00"),
+    ]);
+    assert.equal(clashes.length, 1);
+    assert.equal(clashes[0].classEvent.date, "2026-12-04");
+  }],
+  ["overnight shift clashes with a class the same evening", () => {
+    const clashes = findClashes([
+      ev("shift", "2026-12-03", "22:00", "02:00"),
+      ev("class", "2026-12-03", "22:30", "23:30"),
+    ]);
+    assert.equal(clashes.length, 1);
+  }],
+  ["class starting exactly when the overnight shift ends is NOT a clash", () => {
+    const clashes = findClashes([
+      ev("shift", "2026-12-03", "22:00", "02:00"),
+      ev("class", "2026-12-04", "02:00", "04:00"),
+    ]);
+    assert.equal(clashes.length, 0);
+  }],
+  ["class ending exactly when the overnight shift starts is NOT a clash", () => {
+    const clashes = findClashes([
+      ev("class", "2026-12-03", "20:00", "22:00"),
+      ev("shift", "2026-12-03", "22:00", "02:00"),
+    ]);
+    assert.equal(clashes.length, 0);
+  }],
+  ["overnight shift across a month boundary (Nov 30 → Dec 1) is detected", () => {
+    const clashes = findClashes([
+      ev("shift", "2026-11-30", "22:00", "02:00"),
+      ev("class", "2026-12-01", "01:00", "02:00"),
+    ]);
+    assert.equal(clashes.length, 1);
+  }],
+  ["overnight shift across a year boundary (Dec 31 → Jan 1) is detected", () => {
+    const clashes = findClashes([
+      ev("shift", "2026-12-31", "22:00", "02:00"),
+      ev("class", "2027-01-01", "01:00", "03:00"),
+    ]);
+    assert.equal(clashes.length, 1);
+  }],
+  ["HH:MM:SS times from Postgres are handled", () => {
+    const clashes = findClashes([
+      ev("shift", "2026-12-03", "22:00:00", "02:00:00"),
+      ev("class", "2026-12-04", "01:00:00", "02:00:00"),
+    ]);
+    assert.equal(clashes.length, 1);
+  }],
 ];
 
 for (const [name, fn] of tests) {

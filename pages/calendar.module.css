@@ -97,6 +97,26 @@
 .clashBanner p {
   margin: 0 0 8px;
 }
+.clashRow {
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #f3b6b1;
+}
+.clashRow:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
+.clashRow .clashBtn {
+  display: inline-block;
+  background: #d93025;
+  color: #fff;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+}
 .clashBtn {
   display: inline-block;
   background: #d93025;
