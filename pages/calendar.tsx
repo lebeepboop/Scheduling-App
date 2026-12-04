@@ -239,7 +239,10 @@ export default function CalendarPage() {
           Sign out
         </button>
       </div>
-      <p className="subtitle">All times in {MYT_LABEL}.</p>
+      <p className="subtitle">
+        All times in {MYT_LABEL}.{" "}
+        <Link href="/requests">My requests</Link>
+      </p>
 
       {clashes.length > 0 && (
         <div className={styles.clashBanner} role="alert">

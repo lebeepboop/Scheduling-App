@@ -31,3 +31,40 @@ shares one Supabase project and someone has already run it.
 - **Login/user_id**: until Module 2 wires up Supabase auth, the save path accepts a client-supplied `user_id`. Once auth exists, take `user_id` from the session instead.
 - **Save flow**: review page currently redirects to `/`; switch to Module 2's calendar when it exists.
 - **PWA config**: Module 2 owns `next.config.mjs` changes.
+
+## Module 3: Off-day Requests
+
+The student asks their boss for an off day (or a shift change), usually because
+a class clashes with a shift, over WhatsApp. The boss has no account — they
+approve/reject via a unique public link in the message.
+
+### Files
+
+- `supabase/migrations/003_requests.sql` — `requests` table + RLS (own-rows only) + `(user_id, status)` index
+- `lib/request-schema.ts` — shared zod schemas (draft input, create input, boss decision)
+- `lib/whatsapp.ts` — Malaysian phone normalization → wa.me format, `buildWaUrl()`
+- `lib/requests.ts` — read-time overdue (`NUDGE_AFTER_DAYS = 2`) and token expiry (`TOKEN_EXPIRY_DAYS = 14`) helpers
+- `lib/whatsapp.test.ts`, `lib/requests.test.ts` — tsx + node:assert tests (run via `npm test`)
+- `pages/api/requests/draft.ts` — POST, drafts the WhatsApp message with ILMU (nothing saved)
+- `pages/api/requests/index.ts` — POST saves the request (pending) + returns the wa.me URL; GET lists the user's requests with an `overdue` flag
+- `pages/api/requests/[id]/nudge.ts` — POST, follow-up draft + new wa.me URL (pending only)
+- `pages/api/requests/by-token/[token].ts` — public GET/POST for the boss; the only route using `supabaseServer()`; generic 404 for unknown/expired tokens
+- `pages/requests/new.tsx` — compose page (prefills from `?eventId=&clashWith=`, language picker EN/BM/Manglish, editable draft)
+- `pages/requests/index.tsx` — My Requests (pending/approved/rejected tabs, Nudge button when overdue)
+- `pages/r/[token].tsx` — mobile-first boss page with Approve/Reject + optional note
+- `pages/calendar.tsx` — added the "My requests" nav link only
+
+### Setup
+
+Run `supabase/migrations/003_requests.sql` in the Supabase SQL editor. Add
+`APP_BASE_URL` (public URL of the app) to `.env.local` — it is used to build
+the boss approval link embedded in the WhatsApp message.
+
+### Flow
+
+1. Calendar clash banner → "Ask boss to change my shift" → `/requests/new?eventId=<shiftId>&clashWith=<classId>` (or open `/requests/new` directly).
+2. Student fills in the date, reason, boss name and WhatsApp number; the shift and clashing class are prefilled when linked from a clash.
+3. "Draft with ILMU" writes a polite message in English, Bahasa Melayu or Manglish; the student can regenerate or edit it.
+4. "Send via WhatsApp" saves the request as pending and opens `wa.me` with the message plus the boss approval link (`/r/<token>`, tokens expire after 14 days).
+5. The boss opens the link on their phone and Approves/Rejects with an optional note; the student sees the status on My Requests.
+6. If a request is still pending after 2 days (read-time check on `created_at`, no cron), My Requests shows "Nudge boss" — ILMU drafts a short follow-up and a new wa.me link opens; `nudged_at`/`nudge_count` are recorded.
