@@ -1,10 +1,23 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/router";
-import { Alert, AppShell, Button, Card, EmptyState, ErrorState, PageHeader, Skeleton, TextArea, ui } from "@/components/ui";
+import {
+  Alert,
+  AppShell,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  Skeleton,
+  TextArea,
+  ui,
+} from "@/components/ui";
+import { formatMyDate, formatMyDateTime } from "@/lib/boss-side";
 import styles from "./boss.module.css";
 
 // Boss response page — public, no login. The boss opens /r/[token] from the
-// WhatsApp message. Mobile-first: they'll be on their phone.
+// WhatsApp message on a phone. Calls only /api/requests/by-token/[token];
+// all token checking happens server-side.
 
 interface BossRequest {
   id: string;
@@ -13,59 +26,110 @@ interface BossRequest {
   boss_name: string;
   status: "pending" | "approved" | "rejected";
   boss_note: string | null;
+  responded_at: string | null;
   message: string;
+  studentName: string;
 }
 
-type LoadState = "loading" | "ready" | "notfound" | "answered" | "error";
+interface OthersOff {
+  count: number;
+  names: string[];
+}
+
+type LoadState = "loading" | "ready" | "notfound" | "answered" | "done" | "error";
 
 export default function BossResponsePage() {
   const router = useRouter();
   const token = typeof router.query.token === "string" ? router.query.token : null;
 
   const [request, setRequest] = useState<BossRequest | null>(null);
+  const [others, setOthers] = useState<OthersOff | null>(null);
   const [state, setState] = useState<LoadState>("loading");
+  // True when the boss answered on THIS page load ("just now"), false when
+  // the request was already answered before they opened the link.
+  const [justAnswered, setJustAnswered] = useState(false);
+  const [showReject, setShowReject] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!token) return;
-    setState("loading");
-    fetch(`/api/requests/by-token/${encodeURIComponent(token)}`)
-      .then(async (res) => {
+  const load = useCallback(
+    async (signalCancelled: () => boolean) => {
+      if (!token) return;
+      setState("loading");
+      try {
+        const res = await fetch(`/api/requests/by-token/${encodeURIComponent(token)}`);
         const data = await res.json();
+        if (signalCancelled()) return;
         if (res.status === 404) {
           setState("notfound");
           return;
         }
         if (!res.ok) throw new Error(data.error ?? "Failed to load request");
         setRequest(data.request);
-        if (data.request.status !== "pending") setState("answered");
-        else setState("ready");
-      })
-      .catch(() => setState("error"));
-  }, [token]);
+        setOthers(data.othersOff ?? { count: 0, names: [] });
+        setJustAnswered(false);
+        setState(data.request.status !== "pending" ? "answered" : "ready");
+      } catch {
+        if (!signalCancelled()) setState("error");
+      }
+    },
+    [token],
+  );
 
-  async function decide(decision: "approved" | "rejected") {
-    if (!token) return;
+  useEffect(() => {
+    if (!token) return; // wait for router hydration
+    let cancelled = false;
+    const cancelledNow = () => cancelled;
+    void load(cancelledNow);
+    return () => {
+      cancelled = true;
+    };
+  }, [token, load]);
+
+  async function decide(decision: "approved" | "rejected", withNote?: string) {
+    if (!token || busy) return;
     setBusy(true);
     setError(null);
     try {
       const res = await fetch(`/api/requests/by-token/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ decision, note: note || undefined }),
+        body: JSON.stringify({ decision, note: withNote || undefined }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? "Failed to send response");
-      setRequest((r) => (r ? { ...r, status: decision, boss_note: note || null } : r));
-      setState("answered");
-    } catch (e: any) {
-      setError(e.message);
+      if (!res.ok) {
+        if (res.status === 409) {
+          // Already decided (double tap or answered elsewhere). The local
+          // state may still say "pending" — re-fetch so the REAL saved
+          // answer (status, note, time) is shown, never "responded: pending".
+          let cancelled = false;
+          void load(() => cancelled);
+          cancelled = true;
+          return;
+        }
+        throw new Error(data.error ?? "Failed to send response");
+      }
+      setRequest((r) =>
+        r
+          ? {
+              ...r,
+              status: decision,
+              boss_note: withNote || null,
+              responded_at: data.request?.responded_at ?? new Date().toISOString(),
+            }
+          : r,
+      );
+      setJustAnswered(true);
+      setState("done");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Network error");
     } finally {
       setBusy(false);
     }
   }
+
+  const buttonsDisabled = busy || state !== "ready";
 
   return (
     <AppShell nav={false}>
@@ -81,66 +145,109 @@ export default function BossResponsePage() {
         />
       )}
 
-      {state === "error" && <ErrorState message="We couldn't load this request. Please try again in a moment." />}
+      {state === "error" && (
+        <ErrorState
+          message="We couldn't load this request. Please try again in a moment."
+          onRetry={() => void load(() => false)}
+        />
+      )}
 
-      {request && state !== "notfound" && (
+      {request && (state === "ready" || state === "answered" || state === "done") && (
         <>
           <PageHeader
             title={<>Time off <em>request</em></>}
-            subtitle={`Hi ${request.boss_name}, one of your staff is asking for a day off.`}
+            subtitle={`Hi ${request.boss_name}, ${request.studentName} is asking for a day off`}
           />
 
           <Card>
             <p className={styles.label}>Date</p>
-            <p className={styles.date}>{formatDate(request.request_date)}</p>
+            <p className={styles.date}>{formatMyDate(request.request_date)}</p>
             <p className={styles.label}>Reason</p>
             <p className={styles.value}>{request.reason}</p>
             <blockquote className={styles.message}>{request.message}</blockquote>
           </Card>
 
-          {state === "answered" && (
+          {others && others.count > 0 ? (
+            <Alert
+              tone="warning"
+              title={`${others.count} other${others.count === 1 ? " person is" : " people are"} already off that day`}
+            >
+              {others.names.length > 0 && <>Already off: {others.names.join(", ")}</>}
+            </Alert>
+          ) : (
+            others && <Alert tone="info">No one else is off that day.</Alert>
+          )}
+
+          {state === "ready" && new Date(`${request.request_date}T23:59:59+08:00`) < new Date() && (
+            <Alert tone="warning">This date has already passed.</Alert>
+          )}
+
+          {(state === "answered" || state === "done") && (
             <Alert
               tone={request.status === "approved" ? "success" : "warning"}
-              title={request.status === "approved" ? "You approved this request" : "You said you can't approve this"}
+              title={
+                state === "done"
+                  ? request.status === "approved"
+                    ? "You approved this request"
+                    : "You said you can't approve this"
+                  : request.status === "approved"
+                    ? "This request was approved"
+                    : "You said you can't approve this"
+              }
             >
-              {request.boss_note ? `Your note: “${request.boss_note}”` : "Your answer has been saved. Thank you!"}
+              {request.boss_note ? <>Your note: “{request.boss_note}”</> : <>Your answer has been saved. Thank you!</>}
+              {!justAnswered && request.responded_at && (
+                <p className={ui.muted}>Answered {formatMyDateTime(request.responded_at)}</p>
+              )}
             </Alert>
+          )}
+          {(state === "answered" || state === "done") && (
+            <Button variant="ghost" href={`/r/${encodeURIComponent(token ?? "")}/summary`}>
+              Approved off days this month
+            </Button>
           )}
 
           {state === "ready" && (
             <Card>
-              <TextArea
-                label="Note"
-                hint="Optional, e.g. “Ok, Ali will cover you”"
-                rows={3}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-              />
+              {!showReject && (
+                <div className={ui.stack}>
+                  <Button variant="brand" icon="check" onClick={() => decide("approved")} loading={busy}>
+                    Approve
+                  </Button>
+                  <Button variant="danger" icon="x" onClick={() => setShowReject(true)} disabled={busy}>
+                    Can't
+                  </Button>
+                </div>
+              )}
+              {showReject && (
+                <div className={ui.stack}>
+                  <TextArea
+                    label="Reason (optional)"
+                    hint="e.g. “Too short-staffed that day”"
+                    rows={3}
+                    maxLength={500}
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                  />
+                  <Button
+                    variant="danger"
+                    icon="x"
+                    disabled={buttonsDisabled}
+                    loading={busy}
+                    onClick={() => decide("rejected", note)}
+                  >
+                    Confirm can&apos;t approve
+                  </Button>
+                  <Button variant="ghost" disabled={busy} onClick={() => setShowReject(false)}>
+                    Back
+                  </Button>
+                </div>
+              )}
               {error && <Alert tone="error">{error}</Alert>}
-              <div className={ui.stack}>
-                <Button variant="brand" icon="check" onClick={() => decide("approved")} loading={busy}>
-                  Approve
-                </Button>
-                <Button variant="danger" icon="x" onClick={() => decide("rejected")} disabled={busy}>
-                  Can't
-                </Button>
-              </div>
             </Card>
           )}
         </>
       )}
     </AppShell>
   );
-}
-
-function formatDate(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  if (!y || !m || !d) return iso;
-  return new Intl.DateTimeFormat("en-MY", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(y, m - 1, d)));
 }

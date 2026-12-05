@@ -1,0 +1,111 @@
+// Module 4 (boss side) pure logic: month-range math, name formatting, and
+// grouping for the monthly summary. Kept out of the API routes so it is
+// unit-testable like lib/requests.ts and lib/dates.ts.
+
+export const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+// Generic display name when we can't resolve a student's name.
+export const FALLBACK_NAME = "A student";
+
+// "2026-12-13" -> "Sun, 13 Dec 2026" (Malaysian wall-clock date; the date
+// column is already MYT, so just format it — no timezone conversion).
+export function formatMyDate(iso: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const d = new Date(`${iso}T00:00:00Z`);
+  return new Intl.DateTimeFormat("en-MY", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(d);
+}
+
+// Decided timestamp (ISO, UTC) -> "Sun, 13 Dec 2026, 3:10 PM" in MYT.
+export function formatMyDateTime(ts: string): string {
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-MY", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Asia/Kuala_Lumpur",
+  }).format(d);
+}
+
+// "2026-12" -> { start: "2026-12-01", endExclusive: "2027-01-01" }.
+// Dates are plain wall-clock `date` columns, so string math is safe here.
+// The timezone only matters when picking the *current* month (mytCurrentMonth).
+export function monthRange(month: string): { start: string; endExclusive: string } {
+  const m = MONTH_RE.exec(month);
+  if (!m) throw new Error("month must be YYYY-MM");
+  const year = Number(month.slice(0, 4));
+  const mon = Number(month.slice(5, 7));
+  const nextYear = mon === 12 ? year + 1 : year;
+  const nextMon = mon === 12 ? 1 : mon + 1;
+  return {
+    start: `${month}-01`,
+    endExclusive: `${nextYear}-${String(nextMon).padStart(2, "0")}-01`,
+  };
+}
+
+// Current YYYY-MM as seen in Asia/Kuala_Lumpur (e.g. 1am MYT on the 1st is
+// still the previous month in UTC).
+export function mytCurrentMonth(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+  }).format(new Date());
+}
+
+// "Aina binti Rahman" -> "Aina"; strips emails down sensibly too.
+export function firstNameOf(name: string | null | undefined): string {
+  if (!name) return FALLBACK_NAME;
+  const first = name.trim().split(/\s+/)[0];
+  if (first.length === 0) return FALLBACK_NAME;
+  return first.charAt(0).toUpperCase() + first.slice(1);
+}
+
+// Extract a display name from an auth user (admin API result shape).
+export function nameOfAuthUser(user: { user_metadata?: Record<string, unknown>; email?: string } | null): string {
+  if (!user) return FALLBACK_NAME;
+  const meta = user.user_metadata ?? {};
+  const name =
+    (typeof meta.full_name === "string" && meta.full_name) ||
+    (typeof meta.name === "string" && meta.name) ||
+    undefined;
+  if (name) return firstNameOf(name);
+  if (user.email) return firstNameOf(user.email.split("@")[0]);
+  return FALLBACK_NAME;
+}
+
+export interface SummaryRowLike {
+  request_date: string;
+  user_id: string | null;
+  display_name?: string | null;
+}
+
+// Group approved rows by date, names first-name-only, sorted by date.
+// `namesById` maps user_id -> display name (resolved by the caller, since
+// auth admin lookups must happen in the API route).
+export function groupApprovedByDate(
+  rows: SummaryRowLike[],
+  namesById: Map<string, string>,
+): { date: string; names: string[] }[] {
+  const byDate = new Map<string, string[]>();
+  for (const row of rows) {
+    const resolved = row.display_name ?? namesById.get(row.user_id ?? "") ?? FALLBACK_NAME;
+    const name = resolved === FALLBACK_NAME ? FALLBACK_NAME : firstNameOf(resolved);
+    const list = byDate.get(row.request_date) ?? [];
+    list.push(name);
+    byDate.set(row.request_date, list);
+  }
+  return Array.from(byDate.entries())
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([date, names]) => ({ date, names }));
+}
