@@ -95,3 +95,26 @@ textarea {
   background: #eef;
 }
 .badge.shift { background: #fef3e2; }
+
+/* Module 4: boss pages (approval + roster summary), mobile-first, 360px OK */
+.boss-page .card p { margin: 6px 0; }
+.boss-date { font-size: 1.25rem; }
+.boss-message { white-space: pre-wrap; color: #444; }
+.boss-others { background: #fff8e1; border-color: #e6b800; color: #6b5300; }
+.boss-past-notice { color: #555; font-size: 0.9rem; }
+.boss-page .btn { margin-top: 8px; min-height: 48px; }
+.btn-approve { background: #1e7d3c; }
+.btn-reject { background: #b3261e; margin-top: 8px; }
+.boss-page textarea { min-height: 80px; }
+.boss-page label { display: block; font-weight: 600; margin: 8px 0 4px; }
+.boss-cancel {
+  background: none; border: none; color: #1a5cff; padding: 12px;
+  font-size: 0.95rem; cursor: pointer; min-height: 44px;
+}
+.boss-summary-link { color: #1a5cff; text-decoration: none; display: inline-block; padding: 8px 0; }
+.boss-month-input {
+  width: 100%; padding: 12px; border: 1px solid #e2e2e6; border-radius: 8px;
+  font: inherit; min-height: 48px; background: #fff;
+}
+.boss-total { margin-top: 12px; }
+.boss-summary-list { list-style: none; margin: 0; padding: 0; }
