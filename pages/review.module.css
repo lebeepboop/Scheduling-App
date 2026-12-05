@@ -1,0 +1,50 @@
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.chip:hover { background: var(--surface-2); }
+.chipActive,
+.chipActive:hover { background: var(--text); color: var(--text-on-light); border-color: var(--text); }
+
+.note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 12px 0 0;
+  font-size: 0.85rem;
+  color: var(--text-2);
+}
+
+.details {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  margin-bottom: 14px;
+}
+.details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.editBlock {
+  padding: 16px 0 4px;
+  border-bottom: 1px solid var(--border);
+}
+.editBlock:last-child { border-bottom: none; }
+.editGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 10px;
+}

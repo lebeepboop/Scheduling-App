@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
+import { Alert, AppShell, Button, Card, EmptyState, ErrorState, PageHeader, Skeleton, TextArea, ui } from "@/components/ui";
+import styles from "./boss.module.css";
 
 // Boss response page — public, no login. The boss opens /r/[token] from the
 // WhatsApp message. Mobile-first: they'll be on their phone.
@@ -66,70 +68,79 @@ export default function BossResponsePage() {
   }
 
   return (
-    <div className="container">
-      {state === "loading" && <p>Loading…</p>}
+    <AppShell nav={false}>
+      <p className={styles.brand}>ShiftKelas</p>
+
+      {state === "loading" && <Skeleton height={180} count={2} />}
 
       {state === "notfound" && (
-        <div className="card" style={{ textAlign: "center" }}>
-          <p>This link is invalid or has expired.</p>
-        </div>
+        <EmptyState
+          icon="x"
+          title="This link doesn't work"
+          body="It may be wrong or more than 14 days old. Ask your staff member to send a new one."
+        />
       )}
 
-      {state === "error" && (
-        <div className="card">
-          <div className="error">Something went wrong. Please try again later.</div>
-        </div>
-      )}
+      {state === "error" && <ErrorState message="We couldn't load this request. Please try again in a moment." />}
 
       {request && state !== "notfound" && (
         <>
-          <h1>Time-off request</h1>
-          <div className="card">
-            <p>
-              <strong>Date:</strong> {request.request_date}
-            </p>
-            <p>
-              <strong>From:</strong> {request.boss_name}
-            </p>
-            <p>
-              <strong>Reason:</strong> {request.reason}
-            </p>
-            <p style={{ whiteSpace: "pre-wrap", color: "#444" }}>{request.message}</p>
-          </div>
+          <PageHeader
+            title={<>Time off <em>request</em></>}
+            subtitle={`Hi ${request.boss_name}, one of your staff is asking for a day off.`}
+          />
+
+          <Card>
+            <p className={styles.label}>Date</p>
+            <p className={styles.date}>{formatDate(request.request_date)}</p>
+            <p className={styles.label}>Reason</p>
+            <p className={styles.value}>{request.reason}</p>
+            <blockquote className={styles.message}>{request.message}</blockquote>
+          </Card>
 
           {state === "answered" && (
-            <div className="card" style={{ textAlign: "center" }}>
-              <p>
-                You already responded: <strong>{request.status}</strong>
-              </p>
-              {request.boss_note && <p style={{ fontStyle: "italic" }}>“{request.boss_note}”</p>}
-            </div>
+            <Alert
+              tone={request.status === "approved" ? "success" : "warning"}
+              title={request.status === "approved" ? "You approved this request" : "You said you can't approve this"}
+            >
+              {request.boss_note ? `Your note: “${request.boss_note}”` : "Your answer has been saved. Thank you!"}
+            </Alert>
           )}
 
           {state === "ready" && (
-            <div className="card">
-              <textarea
-                style={{ minHeight: 80 }}
-                placeholder="Note (optional)"
+            <Card>
+              <TextArea
+                label="Note"
+                hint="Optional, e.g. “Ok, Ali will cover you”"
+                rows={3}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
-              {error && <div className="error">{error}</div>}
-              <button className="btn" onClick={() => decide("approved")} disabled={busy}>
-                ✓ Approve
-              </button>
-              <button
-                className="btn"
-                style={{ background: "#b3261e", marginTop: 8 }}
-                onClick={() => decide("rejected")}
-                disabled={busy}
-              >
-                ✕ Reject
-              </button>
-            </div>
+              {error && <Alert tone="error">{error}</Alert>}
+              <div className={ui.stack}>
+                <Button variant="brand" icon="check" onClick={() => decide("approved")} loading={busy}>
+                  Approve
+                </Button>
+                <Button variant="danger" icon="x" onClick={() => decide("rejected")} disabled={busy}>
+                  Can't
+                </Button>
+              </div>
+            </Card>
           )}
         </>
       )}
-    </div>
+    </AppShell>
   );
+}
+
+function formatDate(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  return new Intl.DateTimeFormat("en-MY", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(y, m - 1, d)));
 }

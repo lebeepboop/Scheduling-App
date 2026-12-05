@@ -3,6 +3,8 @@ import { useRouter } from "next/router";
 import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import type { ParsedEvent } from "@/lib/ilmu";
+import { Alert, AppShell, Button, Card, EmptyState, EventItem, PageHeader, TextInput } from "@/components/ui";
+import styles from "./review.module.css";
 
 // Review page: the student checks and fixes what ILMU read before saving.
 // Each row is editable inline; rows can be deleted; "Save" confirms to /api/parse?save.
@@ -118,35 +120,41 @@ export default function ReviewPage() {
 
   if (events.length === 0) {
     return (
-      <div className="container">
-        <h1>Review schedule</h1>
-        <p className="subtitle">
-          Nothing was parsed yet — go back and upload your timetable or roster first.
-        </p>
-        <button className="btn" onClick={() => router.push("/")}>
-          Back to upload
-        </button>
-      </div>
+      <AppShell>
+        <PageHeader title={<>Review <em>schedule</em></>} />
+        <EmptyState
+          icon="upload"
+          title="Nothing to review yet"
+          body="Upload your timetable or roster first. ILMU will read it and bring you back here."
+          action={
+            <Button href="/import" size="sm" icon="upload">
+              Go to import
+            </Button>
+          }
+        />
+      </AppShell>
     );
   }
 
+  const keptCount = events.filter((e) => e._keep).length;
+
   return (
-    <div className="container">
-      <h1>Review schedule</h1>
-      <p className="subtitle">
-        ILMU read {events.length} event{events.length > 1 ? "s" : ""}. Fix anything wrong, untick
-        what to skip, then save.
-      </p>
+    <AppShell>
+      <PageHeader
+        back="/import"
+        title={<>Review <em>schedule</em></>}
+        subtitle={`ILMU read ${events.length} event${events.length > 1 ? "s" : ""}. Untick what to skip and fix anything wrong, then save.`}
+      />
 
       {staffNames.length > 1 && (
-        <div className="card">
-          <strong>This roster has {staffNames.length} staff. Which one are you?</strong>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+        <Card title={`This roster has ${staffNames.length} staff. Which one are you?`}>
+          <div className={styles.chips}>
             {staffNames.map((name) => (
               <button
                 key={name}
-                className={`tab ${myName === name ? "active" : ""}`}
-                style={{ flex: "0 0 auto", padding: "8px 16px" }}
+                type="button"
+                className={`${styles.chip} ${myName === name ? styles.chipActive : ""}`}
+                aria-pressed={myName === name}
                 onClick={() => pickMyName(name)}
               >
                 {name}
@@ -154,106 +162,101 @@ export default function ReviewPage() {
             ))}
           </div>
           {myName && (
-            <p style={{ fontSize: "0.85rem", margin: "10px 0 0" }}>
+            <p className={styles.note}>
               Showing only {myName}&apos;s shifts.{" "}
-              <button
-                style={{ background: "none", border: "none", color: "#1a5cff", cursor: "pointer", padding: 0 }}
-                onClick={() => setShowAllStaff(true)}
-              >
+              <Button variant="link" size="sm" onClick={() => setShowAllStaff(true)}>
                 Show everyone
-              </button>
+              </Button>
             </p>
           )}
-        </div>
+        </Card>
       )}
 
-      <div className="card">
+      <Card tight>
         {visibleEvents.map((e) => {
           const i = events.indexOf(e);
           return (
-            <div className="event-row" key={i}>
-              <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <EventItem
+              key={i}
+              kind={e.kind}
+              title={e.title}
+              start={e.start_time}
+              end={e.end_time}
+              location={e.location}
+              meta={<span>{e.date}</span>}
+              trailing={
                 <input
                   type="checkbox"
                   checked={e._keep}
                   onChange={(ev) => update(i, "_keep", ev.target.checked)}
+                  aria-label={`Keep ${e.title}`}
                 />
-                <span className={`badge ${e.kind === "shift" ? "shift" : ""}`}>{e.kind}</span>
-                <span>{e.title}</span>
-              </label>
-              <span style={{ color: "#555", fontSize: "0.9rem" }}>
-                {e.date} {e.start_time}–{e.end_time}
-                {e.location ? ` · ${e.location}` : ""}
-              </span>
-            </div>
+              }
+            />
           );
         })}
-      </div>
+      </Card>
 
-      <details className="card">
-        <summary style={{ cursor: "pointer", fontWeight: 600 }}>
-          Edit fields (if ILMU misread something)
-        </summary>
+      <details className={styles.details}>
+        <summary>Edit details (if ILMU misread something)</summary>
         {visibleEvents.map((e) => {
           const i = events.indexOf(e);
           return (
-            <div key={i} style={{ borderBottom: "1px solid #eee", padding: "12px 0" }}>
-            <input
-              style={{ width: "100%", marginBottom: 6, padding: 8, borderRadius: 6, border: "1px solid #ddd" }}
-              value={e.title}
-              onChange={(ev) => update(i, "title", ev.target.value)}
-              placeholder="Title"
-            />
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              <input
-                type="date"
-                value={e.date}
-                onChange={(ev) => update(i, "date", ev.target.value)}
-                style={{ padding: 8, borderRadius: 6, border: "1px solid #ddd" }}
+            <div key={i} className={styles.editBlock}>
+              <TextInput
+                label="Title"
+                value={e.title}
+                onChange={(ev) => update(i, "title", ev.target.value)}
               />
-              <input
-                type="time"
-                value={e.start_time}
-                onChange={(ev) => update(i, "start_time", ev.target.value)}
-                style={{ padding: 8, borderRadius: 6, border: "1px solid #ddd" }}
-              />
-              <input
-                type="time"
-                value={e.end_time}
-                onChange={(ev) => update(i, "end_time", ev.target.value)}
-                style={{ padding: 8, borderRadius: 6, border: "1px solid #ddd" }}
-              />
-              <input
-                value={e.location ?? ""}
-                onChange={(ev) => update(i, "location", ev.target.value)}
-                placeholder="Location"
-                style={{ flex: 1, minWidth: 120, padding: 8, borderRadius: 6, border: "1px solid #ddd" }}
-              />
+              <div className={styles.editGrid}>
+                <TextInput
+                  label="Date"
+                  type="date"
+                  value={e.date}
+                  onChange={(ev) => update(i, "date", ev.target.value)}
+                />
+                <TextInput
+                  label="Location"
+                  value={e.location ?? ""}
+                  onChange={(ev) => update(i, "location", ev.target.value)}
+                />
+                <TextInput
+                  label="Starts"
+                  type="time"
+                  value={e.start_time}
+                  onChange={(ev) => update(i, "start_time", ev.target.value)}
+                />
+                <TextInput
+                  label="Ends"
+                  type="time"
+                  value={e.end_time}
+                  onChange={(ev) => update(i, "end_time", ev.target.value)}
+                />
+              </div>
             </div>
-          </div>
           );
         })}
       </details>
 
-      {error && <div className="error">{error}</div>}
+      {error && <Alert tone="error">{error}</Alert>}
 
       {!session && (
-        <div className="card" style={{ marginBottom: 16 }}>
-          <strong>Sign in first.</strong>{" "}
-          <span style={{ color: "#555" }}>
-            Your events are saved to your account, so you need to be signed in before saving.
-          </span>
-          <div style={{ marginTop: 12 }}>
-            <button className="btn" onClick={() => router.push("/calendar?next=/review")}>
+        <Alert
+          tone="info"
+          title="Sign in first"
+          action={
+            <Button size="sm" variant="ghost" href="/calendar?next=/review">
               Go to sign in
-            </button>
-          </div>
-        </div>
+            </Button>
+          }
+        >
+          Your events are saved to your account, so you need to sign in before saving.
+        </Alert>
       )}
 
-      <button className="btn" onClick={save} disabled={busy}>
-        {busy ? "Saving…" : `Save ${events.filter((e) => e._keep).length} events to my calendar`}
-      </button>
-    </div>
+      <Button icon="check" onClick={save} loading={busy} disabled={keptCount === 0}>
+        {busy ? "Saving…" : `Save ${keptCount} event${keptCount === 1 ? "" : "s"} to my calendar`}
+      </Button>
+    </AppShell>
   );
 }

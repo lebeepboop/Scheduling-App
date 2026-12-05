@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/router";
 import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
@@ -9,11 +8,28 @@ import {
   addDaysIso,
   formatRange,
   formatWeekLabel,
+  mytTodayIso,
   mytWeekStartIso,
-  MYT_LABEL,
   weekDays,
 } from "@/lib/dates";
 import type { Event } from "@/lib/types";
+import {
+  Alert,
+  AppShell,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  EventItem,
+  IconButton,
+  Loading,
+  Mascot,
+  PageHeader,
+  Segmented,
+  Skeleton,
+  TextInput,
+  ui,
+} from "@/components/ui";
 import styles from "./calendar.module.css";
 
 type LoadState = "loading" | "ready" | "error";
@@ -22,6 +38,8 @@ export default function CalendarPage() {
   const router = useRouter();
   const [session, setSession] = useState<Session | null>(null);
   const [authBusy, setAuthBusy] = useState(true);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [authSubmitting, setAuthSubmitting] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
@@ -103,22 +121,40 @@ export default function CalendarPage() {
     return ids;
   }, [clashes]);
 
-  async function signIn(signUp: boolean) {
+  async function signIn(mode: "signin" | "signup") {
     setAuthError(null);
-    setAuthBusy(true);
+    const trimmedEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setAuthError("Enter a valid email address");
+      return;
+    }
+    if (!password) {
+      setAuthError("Enter your password");
+      return;
+    }
+    if (mode === "signup" && password.length < 6) {
+      setAuthError("Password must be at least 6 characters");
+      return;
+    }
+    setAuthSubmitting(true);
     const sb = supabaseBrowser();
-    const { error } = signUp
-      ? await sb.auth.signUp({ email, password })
-      : await sb.auth.signInWithPassword({ email, password });
+    const { error } = mode === "signup"
+      ? await sb.auth.signUp({ email: trimmedEmail, password })
+      : await sb.auth.signInWithPassword({ email: trimmedEmail, password });
     if (error) {
       setAuthError(error.message);
-    } else if (signUp) {
+    } else if (mode === "signup") {
       const { data } = await sb.auth.getSession();
       if (!data.session) {
         setAuthError("Check your email to confirm your account");
       }
     }
-    setAuthBusy(false);
+    setAuthSubmitting(false);
+  }
+
+  function handleAuthSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    void signIn(authMode);
   }
 
   async function addEvent() {
@@ -166,39 +202,70 @@ export default function CalendarPage() {
     }
   }
 
-  if (authBusy) return <div className="container"><p>Loading…</p></div>;
+  if (authBusy) {
+    return (
+      <AppShell nav={false}>
+        <Loading />
+      </AppShell>
+    );
+  }
 
   if (!session) {
+    const signUp = authMode === "signup";
+    const isNotice = authError === "Check your email to confirm your account";
     return (
-      <div className="container">
-        <h1>My calendar</h1>
-        <p className="subtitle">Sign in to see your classes and shifts.</p>
-        <div className="card">
-          <input
-            type="email"
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            style={{ width: "100%", marginBottom: 8, padding: 10, borderRadius: 8, border: "1px solid #e2e2e6" }}
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            style={{ width: "100%", marginBottom: 8, padding: 10, borderRadius: 8, border: "1px solid #e2e2e6" }}
-          />
-          {authError && <div className="error">{authError}</div>}
-          <button className="btn" onClick={() => signIn(false)} disabled={authBusy}>Sign in</button>
-          <button
-            className={styles.linkBtn}
-            onClick={() => signIn(true)}
-            disabled={authBusy}
-          >
-            New here? Create an account
-          </button>
+      <AppShell nav={false}>
+        <div className={styles.authArt}>
+          <Mascot size={84} />
         </div>
-      </div>
+        <PageHeader
+          title={signUp ? <>Create your <em>account</em></> : <>Welcome <em>back</em></>}
+          subtitle={
+            signUp
+              ? "Keep your classes and shifts in one place."
+              : "Sign in to see your classes and shifts."
+          }
+        />
+        <Card>
+          <form onSubmit={handleAuthSubmit} noValidate>
+            <TextInput
+              label="Email"
+              type="email"
+              placeholder="you@example.com"
+              value={email}
+              autoComplete="email"
+              required
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            <TextInput
+              label="Password"
+              type="password"
+              placeholder={signUp ? "At least 6 characters" : "Your password"}
+              value={password}
+              autoComplete={signUp ? "new-password" : "current-password"}
+              required
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            {authError && <Alert tone={isNotice ? "info" : "error"}>{authError}</Alert>}
+            <Button type="submit" loading={authSubmitting}>
+              {authSubmitting
+                ? signUp ? "Creating account…" : "Signing in…"
+                : signUp ? "Create account" : "Sign in"}
+            </Button>
+            <Button
+              variant="link"
+              size="sm"
+              block
+              onClick={() => {
+                setAuthMode(signUp ? "signin" : "signup");
+                setAuthError(null);
+              }}
+            >
+              {signUp ? "Already have an account? Sign in" : "New here? Create an account"}
+            </Button>
+          </form>
+        </Card>
+      </AppShell>
     );
   }
 
@@ -228,177 +295,180 @@ export default function CalendarPage() {
     }
   }
 
-  return (
-    <div className="container">
-      <div className={styles.headerRow}>
-        <h1>My calendar</h1>
-        <button
-          className={styles.linkBtn}
-          onClick={() => supabaseBrowser().auth.signOut()}
-        >
-          Sign out
-        </button>
-      </div>
-      <p className="subtitle">
-        All times in {MYT_LABEL}.{" "}
-        <Link href="/requests">My requests</Link>
-      </p>
+  const today = mytTodayIso();
+  const dayName = (iso: string) => days.find((d) => d.iso === iso)?.dayName ?? iso;
 
-      {clashes.length > 0 && (
-        <div className={styles.clashBanner} role="alert">
-          {clashes.map((c, i) => (
-            <div key={i} className={styles.clashRow}>
-              <p>
-                <strong>Clash on {days.find((d) => d.iso === c.classEvent.date)?.dayName}:</strong>{" "}
-                your class {formatRange(c.classEvent.start_time, c.classEvent.end_time)} overlaps your
-                shift {formatRange(c.shiftEvent.start_time, c.shiftEvent.end_time)}.
-              </p>
-              {c.shiftEvent.id && c.classEvent.id && (
-                <Link
-                  href={`/requests/new?eventId=${c.shiftEvent.id}&clashWith=${c.classEvent.id}`}
-                  className={styles.clashBtn}
-                >
-                  Ask boss to change my shift
-                </Link>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+  return (
+    <AppShell>
+      <PageHeader
+        title={<>My <em>calendar</em></>}
+        subtitle="All times in Malaysia time (MYT)."
+        action={
+          <div className={ui.row}>
+            <IconButton icon="plus" label="Add a class or shift" onClick={() => setShowForm(true)} />
+            <IconButton icon="logout" label="Sign out" plain onClick={() => supabaseBrowser().auth.signOut()} />
+          </div>
+        }
+      />
+
+      {clashes.map((c, i) => (
+        <Alert
+          key={i}
+          tone="error"
+          title={`Clash on ${dayName(c.classEvent.date)}`}
+          action={
+            c.shiftEvent.id &&
+            c.classEvent.id && (
+              <Button
+                size="sm"
+                variant="accent"
+                icon="send"
+                href={`/requests/new?eventId=${c.shiftEvent.id}&clashWith=${c.classEvent.id}`}
+              >
+                Ask boss to change my shift
+              </Button>
+            )
+          }
+        >
+          Your class {c.classEvent.title} ({formatRange(c.classEvent.start_time, c.classEvent.end_time)}) overlaps
+          your shift ({formatRange(c.shiftEvent.start_time, c.shiftEvent.end_time)}).
+        </Alert>
+      ))}
 
       <div className={styles.weekNav}>
-        <button onClick={() => setWeekOffset((w) => w - 1)} aria-label="Previous week">‹ Prev</button>
-        <strong>{formatWeekLabel(weekStartIso)}</strong>
-        <button onClick={() => setWeekOffset((w) => w + 1)} aria-label="Next week">Next ›</button>
+        <IconButton icon="chevronLeft" label="Previous week" onClick={() => setWeekOffset((w) => w - 1)} />
+        <div className={styles.weekLabel}>
+          <strong>{formatWeekLabel(weekStartIso)}</strong>
+          {weekOffset !== 0 && (
+            <Button variant="link" size="sm" onClick={() => setWeekOffset(0)}>
+              Back to this week
+            </Button>
+          )}
+        </div>
+        <IconButton icon="chevronRight" label="Next week" onClick={() => setWeekOffset((w) => w + 1)} />
       </div>
 
-      {deleteError && <div className="error">{deleteError}</div>}
+      {deleteError && <Alert tone="error">{deleteError}</Alert>}
 
-      {state === "loading" && <div className="card">Loading events…</div>}
+      {showForm && (
+        <Card title="Add a class or shift">
+          <Segmented<"class" | "shift">
+            label="Type"
+            value={form.kind === "shift" ? "shift" : "class"}
+            onChange={(kind) => setForm({ ...form, kind })}
+            options={[
+              { value: "class", label: "Class", icon: "book" },
+              { value: "shift", label: "Shift", icon: "briefcase" },
+            ]}
+          />
+          <TextInput
+            label="Title"
+            placeholder={form.kind === "shift" ? "e.g. Shift @ Mid Valley" : "e.g. TXL2063 Data Structures"}
+            value={form.title}
+            onChange={(e) => setForm({ ...form, title: e.target.value })}
+          />
+          <TextInput
+            label="Date"
+            type="date"
+            value={form.date}
+            onChange={(e) => setForm({ ...form, date: e.target.value })}
+          />
+          <div className={styles.timeRow}>
+            <TextInput
+              label="Starts"
+              type="time"
+              value={form.start_time}
+              onChange={(e) => setForm({ ...form, start_time: e.target.value })}
+            />
+            <TextInput
+              label="Ends"
+              type="time"
+              value={form.end_time}
+              onChange={(e) => setForm({ ...form, end_time: e.target.value })}
+            />
+          </div>
+          <TextInput
+            label="Location"
+            hint="Optional"
+            value={form.location}
+            onChange={(e) => setForm({ ...form, location: e.target.value })}
+          />
+          {formError && <Alert tone="error">{formError}</Alert>}
+          <Button onClick={addEvent} loading={saving}>
+            {saving ? "Saving…" : "Save"}
+          </Button>
+          <Button variant="link" size="sm" block onClick={() => setShowForm(false)}>
+            Cancel
+          </Button>
+        </Card>
+      )}
+
+      {state === "loading" && <Skeleton height={70} count={4} />}
       {state === "error" && (
-        <div className="card">
-          <div className="error">{loadError}</div>
-          <button className="btn" onClick={() => setReload((r) => r + 1)}>Try again</button>
-        </div>
+        <ErrorState message={loadError ?? "Failed to load events"} onRetry={() => setReload((r) => r + 1)} />
       )}
 
       {state === "ready" && events.length === 0 && (
-        <div className="card" style={{ textAlign: "center", color: "#555" }}>
-          No classes or shifts this week. Add one below or upload a timetable from the home page.
-        </div>
-      )}
-
-      {state === "ready" && events.length > 0 && (
-        <div className="card">
-          {days.map((d) => {
-            const dayEvents = events
-              .filter((e) => e.date === d.iso)
-              .sort((a, b) => a.start_time.localeCompare(b.start_time));
-            return (
-              <div key={d.iso} className={styles.dayRow}>
-                <h3 className={styles.dayName}>{d.dayName}</h3>
-                {dayEvents.length === 0 ? (
-                  <p className={styles.noEvents}>—</p>
-                ) : (
-                  dayEvents.map((e) => (
-                    <div
-                      key={e.id}
-                      className={`${styles.eventItem} ${clashedIds.has(e.id!) ? styles.clashing : ""}`}
-                    >
-                      <span className={`badge ${e.kind === "shift" ? "shift" : ""}`}>
-                        {e.kind === "class" ? "Class" : "Shift"}
-                      </span>
-                      <div className={styles.eventMain}>
-                        <span>{e.title}</span>
-                        <span className={styles.eventTime}>
-                          {formatRange(e.start_time, e.end_time)}
-                          {e.location ? ` · ${e.location}` : ""}
-                        </span>
-                      </div>
-                      <button
-                        className={styles.deleteBtn}
-                        onClick={() => deleteEvent(e.id!)}
-                        aria-label={`Delete ${e.title}`}
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {!showForm && (
-        <button className="btn" onClick={() => setShowForm(true)}>
-          + Add
-        </button>
-      )}
-
-      {showForm && (
-        <div className="card">
-          <h3>Add event manually</h3>
-          <div className={styles.formGrid}>
-            <select
-              value={form.kind}
-              onChange={(e) => setForm({ ...form, kind: e.target.value })}
-              className={styles.select}
-            >
-              <option value="class">Class</option>
-              <option value="shift">Shift</option>
-            </select>
-            <input
-              placeholder="Title (e.g. TXL2063 Data Structures)"
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-              className={styles.input}
-            />
-            <input
-              type="date"
-              value={form.date}
-              onChange={(e) => setForm({ ...form, date: e.target.value })}
-              className={styles.input}
-            />
-            <div className={styles.timeRow}>
-              <input
-                type="time"
-                value={form.start_time}
-                onChange={(e) => setForm({ ...form, start_time: e.target.value })}
-                className={styles.input}
-              />
-              <span>to</span>
-              <input
-                type="time"
-                value={form.end_time}
-                onChange={(e) => setForm({ ...form, end_time: e.target.value })}
-                className={styles.input}
-              />
+        <EmptyState
+          title="Nothing this week"
+          body="Import your timetable or roster, or add a class or shift by hand."
+          action={
+            <div className={ui.row}>
+              <Button href="/import" size="sm" icon="upload">
+                Import
+              </Button>
+              <Button variant="ghost" size="sm" icon="plus" onClick={() => setShowForm(true)}>
+                Add by hand
+              </Button>
             </div>
-            <input
-              placeholder="Location (optional)"
-              value={form.location}
-              onChange={(e) => setForm({ ...form, location: e.target.value })}
-              className={styles.input}
-            />
-          </div>
-          {formError && <div className="error">{formError}</div>}
-          <div className={styles.formActions}>
-            <button className="btn" onClick={addEvent} disabled={saving}>
-              {saving ? "Saving…" : "Save event"}
-            </button>
-            <button className={styles.linkBtn} onClick={() => setShowForm(false)}>
-              Cancel
-            </button>
-          </div>
-        </div>
+          }
+        />
       )}
 
-      <a className={styles.exportBtn} href="/api/events/export" onClick={(e) => { e.preventDefault(); exportIcs(); }}>
+      {state === "ready" &&
+        events.length > 0 &&
+        days.map((d) => {
+          const dayEvents = events
+            .filter((e) => e.date === d.iso)
+            .sort((a, b) => a.start_time.localeCompare(b.start_time));
+          return (
+            <section key={d.iso} className={styles.day}>
+              <h2 className={styles.dayLabel}>
+                {d.dayName}
+                {d.iso === today && <span className={styles.todayTag}>Today</span>}
+              </h2>
+              {dayEvents.length === 0 ? (
+                <p className={styles.freeDay}>Free</p>
+              ) : (
+                <Card tight>
+                  {dayEvents.map((e) => (
+                    <EventItem
+                      key={e.id}
+                      kind={e.kind}
+                      title={e.title}
+                      start={e.start_time}
+                      end={e.end_time}
+                      location={e.location}
+                      clash={clashedIds.has(e.id!)}
+                      trailing={
+                        <IconButton icon="trash" label={`Delete ${e.title}`} plain onClick={() => deleteEvent(e.id!)} />
+                      }
+                    />
+                  ))}
+                </Card>
+              )}
+            </section>
+          );
+        })}
+
+      <Button
+        variant="ghost"
+        icon="download"
+        onClick={exportIcs}
+      >
         Export to my calendar (.ics)
-      </a>
-      {exportError && <div className="error">{exportError}</div>}
-    </div>
+      </Button>
+      {exportError && <Alert tone="error">{exportError}</Alert>}
+    </AppShell>
   );
 }

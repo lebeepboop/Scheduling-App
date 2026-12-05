@@ -1,8 +1,21 @@
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/router";
 import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
+import {
+  Alert,
+  AppShell,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  Loading,
+  PageHeader,
+  Segmented,
+  Skeleton,
+  StatusPill,
+} from "@/components/ui";
+import styles from "./requests.module.css";
 
 // My Requests: the student's off-day requests filtered by status, with a
 // "Nudge boss" button when a pending request is overdue (computed at read
@@ -24,7 +37,7 @@ type StatusFilter = "pending" | "approved" | "rejected";
 const STATUS_LABEL: Record<StatusFilter, string> = {
   pending: "Pending",
   approved: "Approved",
-  rejected: "Rejected",
+  rejected: "Declined",
 };
 
 export default function MyRequestsPage() {
@@ -95,74 +108,99 @@ export default function MyRequestsPage() {
     }
   }
 
-  if (!session) return <div className="container"><p>Loading…</p></div>;
+  if (!session) {
+    return (
+      <AppShell>
+        <Loading />
+      </AppShell>
+    );
+  }
 
   const visible = requests.filter((r) => r.status === filter);
 
   return (
-    <div className="container">
-      <h1>My requests</h1>
-      <p className="subtitle">Off-day requests you sent to your boss.</p>
+    <AppShell>
+      <PageHeader
+        title={<>My <em>requests</em></>}
+        subtitle="Time off you asked your boss for, and what they said."
+        action={
+          <Button size="sm" icon="plus" href="/requests/new">
+            New request
+          </Button>
+        }
+      />
 
-      <div className="tabs">
-        {(Object.keys(STATUS_LABEL) as StatusFilter[]).map((s) => (
-          <button
-            key={s}
-            className={`tab ${filter === s ? "active" : ""}`}
-            onClick={() => setFilter(s)}
-          >
-            {STATUS_LABEL[s]} ({requests.filter((r) => r.status === s).length})
-          </button>
-        ))}
-      </div>
+      <Segmented<StatusFilter>
+        label="Filter by status"
+        value={filter}
+        onChange={setFilter}
+        options={(Object.keys(STATUS_LABEL) as StatusFilter[]).map((s) => ({
+          value: s,
+          label: STATUS_LABEL[s],
+          count: state === "ready" ? requests.filter((r) => r.status === s).length : undefined,
+        }))}
+      />
 
-      {state === "loading" && <div className="card">Loading…</div>}
+      {state === "loading" && <Skeleton height={110} count={2} />}
       {state === "error" && (
-        <div className="card">
-          <div className="error">{error}</div>
-          <button className="btn" onClick={() => setReload((r) => r + 1)}>Try again</button>
-        </div>
+        <ErrorState message={error ?? "Failed to load requests"} onRetry={() => setReload((r) => r + 1)} />
       )}
+      {state === "ready" && error && <Alert tone="error">{error}</Alert>}
 
       {state === "ready" && visible.length === 0 && (
-        <div className="card" style={{ textAlign: "center", color: "#555" }}>
-          No {STATUS_LABEL[filter].toLowerCase()} requests.
-        </div>
+        <EmptyState
+          icon="inbox"
+          title={`No ${STATUS_LABEL[filter].toLowerCase()} requests`}
+          body={
+            filter === "pending"
+              ? "When a class clashes with a shift, ask your boss from here and track the answer."
+              : "Requests show up here once your boss answers."
+          }
+          action={
+            filter === "pending" && (
+              <Button size="sm" icon="send" href="/requests/new">
+                Ask for time off
+              </Button>
+            )
+          }
+        />
       )}
 
       {state === "ready" &&
         visible.map((r) => (
-          <div className="card" key={r.id}>
-            <div style={{ display: "flex", justifyContent: "space-between" }}>
-              <strong>{r.request_date}</strong>
-              <span className={`badge ${r.status === "approved" ? "ok" : r.status === "rejected" ? "bad" : ""}`}>
-                {r.status}
-              </span>
+          <Card key={r.id}>
+            <div className={styles.cardTop}>
+              <span className={styles.date}>{formatDate(r.request_date)}</span>
+              <StatusPill status={r.status} />
             </div>
-            <p style={{ margin: "8px 0 4px" }}>{r.reason}</p>
-            <p style={{ margin: 0, color: "#555", fontSize: "0.85rem" }}>
+            <p className={styles.reason}>{r.reason}</p>
+            <p className={styles.meta}>
               To {r.boss_name}
               {r.nudge_count > 0 ? ` · nudged ${r.nudge_count}×` : ""}
             </p>
-            {r.boss_note && (
-              <p style={{ margin: "8px 0 0", fontStyle: "italic" }}>Boss: {r.boss_note}</p>
-            )}
+            {r.boss_note && <blockquote className={styles.note}>“{r.boss_note}”</blockquote>}
             {r.status === "pending" && r.overdue && (
-              <button
-                className="btn"
-                style={{ marginTop: 12 }}
-                onClick={() => nudge(r)}
-                disabled={nudgingId === r.id}
-              >
-                {nudgingId === r.id ? "Preparing…" : "Nudge boss"}
-              </button>
+              <>
+                <Alert tone="warning">No answer for a few days. A friendly nudge usually helps.</Alert>
+                <Button variant="accent" icon="whatsapp" onClick={() => nudge(r)} loading={nudgingId === r.id}>
+                  {nudgingId === r.id ? "Preparing…" : "Nudge boss"}
+                </Button>
+              </>
             )}
-          </div>
+          </Card>
         ))}
-
-      <Link href="/requests/new">
-        <button className="btn">+ New request</button>
-      </Link>
-    </div>
+    </AppShell>
   );
+}
+
+function formatDate(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  return new Intl.DateTimeFormat("en-MY", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(y, m - 1, d)));
 }

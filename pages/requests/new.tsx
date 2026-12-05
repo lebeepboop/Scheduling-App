@@ -6,13 +6,15 @@ import { normalizeMyPhone } from "@/lib/whatsapp";
 import { addDaysIso, formatRange, mytTodayIso } from "@/lib/dates";
 import type { Event } from "@/lib/types";
 import type { RequestLanguage } from "@/lib/request-schema";
+import { Alert, AppShell, Button, Card, Icon, Loading, PageHeader, Segmented, TextArea, TextInput, ui } from "@/components/ui";
+import styles from "./requests.module.css";
 
 // Compose page: the student asks the boss for an off day / shift change.
 // Reached from the calendar's clash banner (eventId + clashWith) or directly.
 
 const LANGUAGES: { value: RequestLanguage; label: string }[] = [
   { value: "en", label: "English" },
-  { value: "bm", label: "Bahasa Melayu" },
+  { value: "bm", label: "BM" },
   { value: "manglish", label: "Manglish" },
 ];
 
@@ -153,96 +155,110 @@ export default function NewRequestPage() {
     }
   }
 
-  if (!session) return <div className="container"><p>Loading…</p></div>;
+  if (!session) {
+    return (
+      <AppShell>
+        <Loading />
+      </AppShell>
+    );
+  }
+
+  const canDraft = !!(form.request_date && form.reason && form.boss_name && form.boss_phone);
 
   return (
-    <div className="container">
-      <h1>Ask boss for time off</h1>
-      <p className="subtitle">
-        {shift
-          ? `About: ${shiftDescription(shift)}`
-          : "Pick the date you need off, then send a polite WhatsApp to your boss."}
-      </p>
+    <AppShell>
+      <PageHeader
+        back={state === "review" ? undefined : "/requests"}
+        title={state === "form" ? <>Ask for <em>time off</em></> : <>Check your <em>message</em></>}
+        subtitle={
+          state === "form"
+            ? "Fill this in and ILMU writes a polite WhatsApp to your boss."
+            : `Edit anything you like, then send it to ${form.boss_name}.`
+        }
+      />
+
+      {shift && state === "form" && (
+        <div className={styles.context}>
+          <Icon name="briefcase" size={18} />
+          <span>
+            <strong>Shift:</strong> {shiftDescription(shift)}
+            {clashEvent && (
+              <>
+                <br />
+                <strong>Clashes with:</strong> {shiftDescription(clashEvent)}
+              </>
+            )}
+          </span>
+        </div>
+      )}
 
       {state === "form" && (
-        <div className="card">
-          <input
+        <Card>
+          <TextInput
+            label="Date you need off"
             type="date"
             value={form.request_date}
             onChange={(e) => setForm({ ...form, request_date: e.target.value })}
-            style={{ width: "100%", marginBottom: 8, padding: 10, borderRadius: 8, border: "1px solid #e2e2e6" }}
-            aria-label="Date you need off"
           />
-          <textarea
-            style={{ minHeight: 80 }}
-            placeholder="Reason (e.g. class presentation at that time)"
+          <TextArea
+            label="Reason"
+            placeholder="e.g. Replacement class at that time"
             value={form.reason}
+            rows={3}
             onChange={(e) => setForm({ ...form, reason: e.target.value })}
           />
-          <input
-            placeholder="Boss's name"
+          <TextInput
+            label="Boss's name"
+            placeholder="e.g. Mr Lim"
             value={form.boss_name}
             onChange={(e) => setForm({ ...form, boss_name: e.target.value })}
-            style={{ width: "100%", marginTop: 8, padding: 10, borderRadius: 8, border: "1px solid #e2e2e6" }}
           />
-          <input
-            placeholder="Boss's WhatsApp number (e.g. 012-345 6789)"
+          <TextInput
+            label="Boss's WhatsApp number"
+            type="tel"
+            inputMode="tel"
+            placeholder="012-345 6789"
             value={form.boss_phone}
             onChange={(e) => setForm({ ...form, boss_phone: e.target.value })}
-            style={{ width: "100%", marginTop: 8, padding: 10, borderRadius: 8, border: "1px solid #e2e2e6" }}
           />
-          <div className="tabs" style={{ marginTop: 12 }}>
-            {LANGUAGES.map((l) => (
-              <button
-                key={l.value}
-                className={`tab ${language === l.value ? "active" : ""}`}
-                onClick={() => setLanguage(l.value)}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
-          {error && <div className="error">{error}</div>}
-          <button
-            className="btn"
-            onClick={draftWithIlmu}
-            disabled={busy || !form.request_date || !form.reason || !form.boss_name || !form.boss_phone}
-          >
-            {busy ? "Drafting…" : "✨ Draft with ILMU"}
-          </button>
-        </div>
+          <p className={styles.meta} style={{ margin: "4px 0 8px" }}>Write it in</p>
+          <Segmented<RequestLanguage>
+            label="Message language"
+            value={language}
+            onChange={setLanguage}
+            options={LANGUAGES}
+          />
+          {error && <Alert tone="error">{error}</Alert>}
+          <Button icon="sparkle" onClick={draftWithIlmu} loading={busy} disabled={!canDraft}>
+            {busy ? "Drafting…" : "Draft with ILMU"}
+          </Button>
+        </Card>
       )}
 
       {state === "review" && (
-        <div className="card">
-          <h3>Message to {form.boss_name}</h3>
-          <textarea
-            style={{ minHeight: 180 }}
+        <Card>
+          <TextArea
+            label={`Message to ${form.boss_name}`}
+            className={styles.draft}
+            rows={9}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            aria-label="Message draft"
+            hint="A link for your boss to approve with one tap is added automatically."
           />
-          {error && <div className="error">{error}</div>}
-          <button className="btn" onClick={sendViaWhatsApp} disabled={sending || !draft.trim()}>
-            {sending ? "Saving…" : "Send via WhatsApp"}
-          </button>
-          <button
-            className="btn"
-            style={{ background: "#555", marginTop: 8 }}
-            onClick={draftWithIlmu}
-            disabled={busy}
-          >
-            {busy ? "Redrafting…" : "Regenerate"}
-          </button>
-          <button
-            className="btn"
-            style={{ background: "none", color: "#1a5cff", border: "1px solid #e2e2e6", marginTop: 8 }}
-            onClick={() => setState("form")}
-          >
-            Back to form
-          </button>
-        </div>
+          {error && <Alert tone="error">{error}</Alert>}
+          <div className={ui.stack}>
+            <Button variant="brand" icon="whatsapp" onClick={sendViaWhatsApp} loading={sending} disabled={!draft.trim()}>
+              {sending ? "Saving…" : "Send on WhatsApp"}
+            </Button>
+            <Button variant="ghost" icon="refresh" onClick={draftWithIlmu} loading={busy}>
+              {busy ? "Redrafting…" : "Write it again"}
+            </Button>
+            <Button variant="link" size="sm" block onClick={() => setState("form")}>
+              Back to details
+            </Button>
+          </div>
+        </Card>
       )}
-    </div>
+    </AppShell>
   );
 }
