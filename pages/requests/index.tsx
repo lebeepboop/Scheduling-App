@@ -231,13 +231,12 @@ export default function MyRequestsPage() {
   if (nudgeReady) {
     return (
       <AppShell>
-        <PageHeader title={<>Nudge <em>ready</em></>} />
+        <PageHeader back={() => setNudgeReady(null)} title={<>Nudge <em>ready</em></>} />
         <MessageReady
           title="Nudge ready"
           intro="Open WhatsApp to send the friendly follow-up to your boss."
           waUrl={nudgeReady.waUrl}
           onBack={() => setNudgeReady(null)}
-          backLabel="Back to my requests"
         />
       </AppShell>
     );
@@ -424,6 +423,9 @@ export default function MyRequestsPage() {
                 Open WhatsApp again
               </Button>
             )}
+            <Button variant="link" size="sm" icon="calendar" href={`/calendar?day=${r.request_date}`}>
+              See on calendar
+            </Button>
             {r.status === "pending" && r.overdue && (
               <>
                 <Alert tone="warning">No answer for a few days. A friendly nudge usually helps.</Alert>

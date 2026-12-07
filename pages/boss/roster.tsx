@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { APP_NAME } from "@/lib/app-name";
@@ -80,6 +80,8 @@ async function api(path: string, body?: object): Promise<{ status: number; data:
   return { status: res.status, data: json };
 }
 
+const mondayOf = (date: string) => addDaysIso(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
+
 const slotOf = (s: { date: string; start_time: string }) => `${s.date} ${s.start_time}`;
 
 function byDay<T>(shifts: T[], slot: (s: T) => string): [string, T[]][] {
@@ -146,9 +148,21 @@ export default function BossRosterPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [weekStart]);
 
+  // Opened from a request: start on that week instead of this one.
+  const openedWeek = useRef(false);
   useEffect(() => {
+    if (!router.isReady) return;
+    const day = router.query.week;
+    if (!openedWeek.current) {
+      openedWeek.current = true;
+      if (typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(day)) && mondayOf(day) !== weekStart) {
+        setWeekStart(mondayOf(day)); // loads when the week changes
+        return;
+      }
+    }
     void load();
-  }, [load]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load, router.isReady]);
 
   const memberFor = useCallback(
     (name: string): string | null => {
@@ -331,11 +345,14 @@ export default function BossRosterPage() {
   }
 
   function showWeekOf(date: string) {
-    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-    const monday = addDaysIso(date, -((weekday + 6) % 7));
+    const monday = mondayOf(date);
     setView("week");
     if (monday === weekStart) void load();
     else setWeekStart(monday);
+  }
+
+  function leaveEditor() {
+    if (!busy && window.confirm("Leave without publishing? Your changes will be lost.")) setView("week");
   }
 
   const dateLabel = range.start && range.end ? `${formatMyDate(range.start)} to ${formatMyDate(range.end)}` : "";
@@ -343,7 +360,7 @@ export default function BossRosterPage() {
   if (state === "ready" && !workplace) {
     return (
       <BossShell>
-        <PageHeader title={<>Work <em>roster</em></>} />
+        <PageHeader back="/boss" title={<>Work <em>roster</em></>} />
         <EmptyState
           icon="briefcase"
           title="No workplace yet"
@@ -357,7 +374,7 @@ export default function BossRosterPage() {
   if (view === "upload") {
     return (
       <BossShell>
-        <PageHeader title={<>Upload a <em>roster</em></>} subtitle="ILMU reads it. You check it before anyone sees it." />
+        <PageHeader back={() => setView("week")} title={<>Upload a <em>roster</em></>} subtitle="ILMU reads it. You check it before anyone sees it." />
         {error && <Alert tone="error">{error}</Alert>}
         <ScheduleReader
           initialMode="file"
@@ -367,9 +384,6 @@ export default function BossRosterPage() {
           onSignedOut={() => router.replace(SIGN_IN)}
           onRead={fromIlmu}
         />
-        <Button variant="link" size="sm" block onClick={() => setView("week")}>
-          Back to my roster
-        </Button>
       </BossShell>
     );
   }
@@ -396,6 +410,9 @@ export default function BossRosterPage() {
           <Button variant="ghost" icon="calendar" onClick={() => showWeekOf(range.start)}>
             See the roster
           </Button>
+          <Button variant="ghost" icon="home" href="/boss">
+            Back to boss home
+          </Button>
         </div>
       </BossShell>
     );
@@ -408,7 +425,7 @@ export default function BossRosterPage() {
     const warningsFor = (r: Row) => (warnings ?? []).filter((w) => w.shift === shiftKey(withMember(r)));
     return (
       <BossShell>
-        <PageHeader title={<>Check the <em>roster</em></>} subtitle="Tap a shift to change it. Nothing is shared until you publish." />
+        <PageHeader back={leaveEditor} title={<>Check the <em>roster</em></>} subtitle="Tap a shift to change it. Nothing is shared until you publish." />
 
         {rosterWeek !== null && <WeekQuestion value={rosterWeek} onPick={pickWeek} />}
 
@@ -587,9 +604,7 @@ export default function BossRosterPage() {
             size="sm"
             block
             disabled={busy}
-            onClick={() => {
-              if (window.confirm("Leave without publishing? Your changes will be lost.")) setView("week");
-            }}
+            onClick={leaveEditor}
           >
             Cancel
           </Button>
@@ -619,6 +634,12 @@ export default function BossRosterPage() {
           <strong>{formatWeekLabel(weekStart)}</strong>
           <IconButton icon="chevronRight" label="Next week" onClick={() => setWeekStart((w) => addDaysIso(w, 7))} />
         </div>
+      )}
+
+      {workplace && weekStart !== mytWeekStartIso() && (
+        <Button variant="link" size="sm" block onClick={() => setWeekStart(mytWeekStartIso())}>
+          Back to this week
+        </Button>
       )}
 
       {state === "loading" && <Skeleton height={90} count={3} />}

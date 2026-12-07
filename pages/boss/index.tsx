@@ -6,7 +6,7 @@ import { normalizeMyPhone } from "@/lib/whatsapp";
 import { formatMyDate } from "@/lib/boss-side";
 import { formatRange } from "@/lib/dates";
 import type { SwapShift } from "@/lib/cover";
-import { Alert, AppShell, Button, Card, EmptyState, ErrorState, Loading, PageHeader, Skeleton, TextArea, TextInput, ui } from "@/components/ui";
+import { Alert, Button, Card, EmptyState, ErrorState, Loading, PageHeader, Skeleton, TextArea, TextInput, ui } from "@/components/ui";
 import { BossShell } from "@/components/BossShell";
 
 // Boss account home. Permission for any request comes from
@@ -74,6 +74,9 @@ export default function BossHomePage() {
   const [decisionError, setDecisionError] = useState<string | null>(null);
   // Approving would break the roster: say why, on that request's card.
   const [problem, setProblem] = useState<{ id: string; message: string; canSkip: boolean } | null>(null);
+
+  // What was just answered, with a way to that week's roster.
+  const [answered, setAnswered] = useState<{ text: string; date: string } | null>(null);
 
   useEffect(() => {
     supabaseBrowser().auth.getSession().then(({ data }) => {
@@ -159,6 +162,8 @@ export default function BossHomePage() {
     setDecidingId(requestId);
     setDecisionError(null);
     setProblem(null);
+    setAnswered(null);
+    const r = [...pending, ...rosterToUpdate].find((x) => x.id === requestId);
     try {
       const res = await fetch("/api/boss/requests", {
         method: "POST",
@@ -181,6 +186,18 @@ export default function BossHomePage() {
         return;
       }
       if (!res.ok) throw new Error(data.error ?? "Decision failed");
+      if (r) {
+        const day = formatMyDate(r.request_date);
+        setAnswered({
+          date: r.request_date,
+          text:
+            decision === "approved"
+              ? `You approved ${r.studentName}'s day off on ${day}.`
+              : decision === "rejected"
+                ? `You said no to ${r.studentName} for ${day}.`
+                : `Your roster for ${day} is updated.`,
+        });
+      }
       await load();
     } catch (e: any) {
       setDecisionError(e.message ?? "Decision failed");
@@ -193,9 +210,9 @@ export default function BossHomePage() {
 
   if (!authChecked) {
     return (
-      <AppShell>
+      <BossShell>
         <Loading />
-      </AppShell>
+      </BossShell>
     );
   }
 
@@ -243,6 +260,19 @@ export default function BossHomePage() {
       {state === "ready" && workplace && (
         <>
           {decisionError && <Alert tone="error">{decisionError}</Alert>}
+          {answered && (
+            <Alert
+              tone="success"
+              title="Saved"
+              action={
+                <Button size="sm" variant="ghost" icon="calendar" href={`/boss/roster?week=${answered.date}`}>
+                  See that week&apos;s roster
+                </Button>
+              }
+            >
+              {answered.text}
+            </Alert>
+          )}
 
           {rosterToUpdate.map((r) => (
             <Card key={r.id} title="Update your roster?">
@@ -250,7 +280,18 @@ export default function BossHomePage() {
                 This is approved, but your roster still has {r.studentName} on {formatMyDate(r.request_date)},{" "}
                 {formatRange(r.cover!.start_time, r.cover!.end_time)}. {r.cover!.coworker_name} is covering. {swapText(r)}
               </p>
-              {problem?.id === r.id && <Alert tone="warning">{problem.message} Change it on the Roster page instead.</Alert>}
+              {problem?.id === r.id && (
+                <Alert
+                  tone="warning"
+                  action={
+                    <Button size="sm" variant="ghost" icon="calendar" href={`/boss/roster?week=${r.request_date}`}>
+                      Open that week&apos;s roster
+                    </Button>
+                  }
+                >
+                  {problem.message} Change it on the Roster page instead.
+                </Alert>
+              )}
               <Button variant="brand" icon="check" loading={decidingId === r.id} onClick={() => decide(r.id, "move")}>
                 Update roster
               </Button>
@@ -284,6 +325,11 @@ export default function BossHomePage() {
                 {problem?.id === r.id && (
                   <Alert tone="warning" title="Your roster needs a look">
                     {problem.message} Nothing has been saved yet.
+                    <div style={{ marginTop: 8 }}>
+                      <Button size="sm" variant="ghost" icon="calendar" href={`/boss/roster?week=${r.request_date}`}>
+                        Open that week&apos;s roster
+                      </Button>
+                    </div>
                     {problem.canSkip && (
                       <div style={{ marginTop: 8 }}>
                         <Button size="sm" variant="ghost" loading={decidingId === r.id} onClick={() => decide(r.id, "approved", undefined, false)}>

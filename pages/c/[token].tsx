@@ -4,6 +4,7 @@ import { formatMyDate } from "@/lib/boss-side";
 import { formatRange } from "@/lib/dates";
 import type { SwapShift } from "@/lib/cover";
 import { Alert, AppShell, Button, Card, EmptyState, ErrorState, Icon, PageHeader, Skeleton, ui } from "@/components/ui";
+import { useAccountHome } from "@/lib/use-account-home";
 import { PublicBrand } from "@/components/PublicBrand";
 import styles from "../r/boss.module.css";
 
@@ -105,6 +106,7 @@ export default function CoverResponsePage() {
     }
   }
 
+  const home = useAccountHome({ href: "/calendar", label: "My calendar" });
   const status = cover?.status;
   const confirmed = status === "accepted" && cover?.linked_request_status === "approved";
   const swap = cover?.swap ?? null;
@@ -112,7 +114,7 @@ export default function CoverResponsePage() {
 
   return (
     <AppShell nav={false}>
-      <PublicBrand />
+      <PublicBrand home={home} />
 
       {state === "loading" && <Skeleton height={160} count={2} />}
 
@@ -194,6 +196,12 @@ export default function CoverResponsePage() {
                 <>Your answer has been saved. Thank you!</>
               )}
             </Alert>
+          )}
+
+          {state === "answered" && home && !home.boss && (
+            <Button icon="calendar" href={`/calendar?day=${cover.shift_date}`} style={{ marginBottom: 12 }}>
+              See that day on my calendar
+            </Button>
           )}
 
           {confirmed && token && (

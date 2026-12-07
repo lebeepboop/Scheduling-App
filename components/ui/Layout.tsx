@@ -30,7 +30,7 @@ export const NAV_ITEMS: { href: string; label: string; icon: IconName; match?: s
   { href: "/", label: "Home", icon: "home" },
   { href: "/calendar", label: "Calendar", icon: "calendar" },
   { href: "/import", label: "Import", icon: "upload", match: ["/review"] },
-  { href: "/requests", label: "Requests", icon: "inbox", match: ["/requests/new"] },
+  { href: "/requests", label: "Requests", icon: "inbox", match: ["/requests/new", "/cover/new"] },
 ];
 
 // Each page mounts its own nav, so remember where the indicator was
@@ -139,17 +139,23 @@ export function PageHeader({
   title: ReactNode;
   subtitle?: ReactNode;
   action?: ReactNode;
-  /** Path for a back arrow, e.g. "/requests". */
-  back?: string;
+  /** Back button: a path, e.g. "/requests", or a function for a step inside the page. */
+  back?: string | (() => void);
 }) {
   return (
     <header className={s.pageHeader}>
       {(back || action) && (
         <div className={s.pageHeaderTop}>
-          {back ? (
-            <Link href={back} className={`${s.iconBtn} ${s.iconBtnPlain}`} aria-label="Back">
+          {typeof back === "string" ? (
+            <Link href={back} className={s.backBtn}>
               <Icon name="chevronLeft" />
+              Back
             </Link>
+          ) : back ? (
+            <button type="button" className={s.backBtn} onClick={back}>
+              <Icon name="chevronLeft" />
+              Back
+            </button>
           ) : (
             <span />
           )}

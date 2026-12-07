@@ -12,6 +12,7 @@ import {
   ui,
 } from "@/components/ui";
 import { formatMyDate, mytCurrentMonth, MONTH_RE } from "@/lib/boss-side";
+import { useAccountHome } from "@/lib/use-account-home";
 import { PublicBrand } from "@/components/PublicBrand";
 import styles from "../boss.module.css";
 
@@ -36,6 +37,7 @@ export default function RosterSummaryPage() {
   const router = useRouter();
   const token = typeof router.query.token === "string" ? router.query.token : null;
 
+  const home = useAccountHome();
   const [month, setMonth] = useState<string>("");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [state, setState] = useState<State>("loading");
@@ -92,7 +94,7 @@ export default function RosterSummaryPage() {
 
   return (
     <AppShell nav={false}>
-      <PublicBrand />
+      <PublicBrand home={home} />
       <PageHeader
         title={<>Approved <em>off days</em></>}
         subtitle="Your team's time off for this month"
@@ -155,7 +157,7 @@ export default function RosterSummaryPage() {
 
           {token && (
             <Button variant="ghost" href={`/r/${encodeURIComponent(token)}`}>
-              Back to latest request
+              Back to the request
             </Button>
           )}
         </>

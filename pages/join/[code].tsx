@@ -3,6 +3,7 @@ import { useRouter } from "next/router";
 import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { Alert, AppShell, Button, Card, EmptyState, Loading, PageHeader, TextInput, ui } from "@/components/ui";
+import { useAccountHome } from "@/lib/use-account-home";
 import { PublicBrand } from "@/components/PublicBrand";
 
 // /join/<code> — public. Shows the workplace name; a signed-out student signs
@@ -18,6 +19,7 @@ export default function JoinPage() {
 
   const [ready, setReady] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
+  const home = useAccountHome({ href: "/", label: "Home" });
   const [workplaceName, setWorkplaceName] = useState<string | null>(null);
   const [badLink, setBadLink] = useState(false);
 
@@ -150,7 +152,7 @@ export default function JoinPage() {
   if (!ready) {
     return (
       <AppShell nav={false}>
-        <PublicBrand />
+        <PublicBrand home={home} />
         <Loading />
       </AppShell>
     );
@@ -159,7 +161,7 @@ export default function JoinPage() {
   if (badLink) {
     return (
       <AppShell nav={false}>
-        <PublicBrand />
+        <PublicBrand home={home} />
         <PageHeader title={<>Join a <em>workplace</em></>} />
         <EmptyState
           icon="x"
@@ -173,7 +175,7 @@ export default function JoinPage() {
 
   return (
     <AppShell nav={false}>
-      <PublicBrand />
+      <PublicBrand home={home} />
       <PageHeader
         title={<>Join <em>{workplaceName ?? "workplace"}</em></>}
         subtitle="So your boss sees your time-off requests in one place."

@@ -95,8 +95,21 @@ export default function CalendarPage() {
     if (target !== "/calendar") router.replace(target);
   }, [session, router]);
 
-  function goToDay(iso: string) {
+  // The open day is in the address, so coming back lands on the same day.
+  const linkedDay = router.query.day;
+  useEffect(() => {
+    if (typeof linkedDay !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(linkedDay) || Number.isNaN(Date.parse(linkedDay))) return;
+    setSelected(linkedDay);
+    setMonth(monthOf(linkedDay));
+  }, [linkedDay]);
+
+  function selectDay(iso: string) {
     setSelected(iso);
+    void router.replace(`/calendar?day=${iso}`, undefined, { shallow: true, scroll: false });
+  }
+
+  function goToDay(iso: string) {
+    selectDay(iso);
     setMonth(monthOf(iso));
   }
 
@@ -311,6 +324,9 @@ export default function CalendarPage() {
     const isNotice = authError === "Check your email to confirm your account";
     return (
       <AppShell nav={false}>
+        <Button size="sm" variant="ghost" icon="chevronLeft" href="/">
+          About BolehOff
+        </Button>
         <div className={styles.authArt}>
           <Mascot size={84} />
         </div>
@@ -547,7 +563,7 @@ export default function CalendarPage() {
         month={month}
         onMonthChange={setMonth}
         selected={selected}
-        onSelect={setSelected}
+        onSelect={selectDay}
         events={events}
         clashDates={clashDates}
         busy={state === "loading"}
@@ -598,7 +614,7 @@ export default function CalendarPage() {
             <Card tight>
               {dayEvents.map((e) => {
                 const clash = dayClashes.find((c) => c.shiftEvent.id === e.id);
-                const query = `eventId=${e.id}${clash ? `&clashWith=${clash.classEvent.id}` : ""}`;
+                const query = `eventId=${e.id}${clash ? `&clashWith=${clash.classEvent.id}` : ""}&from=${encodeURIComponent(`/calendar?day=${selected}`)}`;
                 const canAsk = e.kind === "shift" && e.date >= today && !approvedOff.has(e.id!);
                 return (
                   <div key={e.id} className={styles.event}>

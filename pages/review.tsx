@@ -177,7 +177,7 @@ export default function ReviewPage() {
   if (events.length === 0) {
     return (
       <AppShell>
-        <PageHeader title={<>Review <em>schedule</em></>} />
+        <PageHeader back="/import" title={<>Review <em>schedule</em></>} />
         <EmptyState
           icon="upload"
           title="Nothing to review yet"

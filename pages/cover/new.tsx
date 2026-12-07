@@ -10,7 +10,7 @@ import type { TeamSuggestion } from "@/lib/cover-team";
 import { normalizeStaffName } from "@/lib/staff-name";
 import { DayPicker } from "@/components/DayPicker";
 import { MessageReady } from "@/components/MessageReady";
-import { calendarNextUrl } from "@/lib/safe-path";
+import { calendarNextUrl, safeNextPath } from "@/lib/safe-path";
 import type { RequestLanguage } from "@/lib/request-schema";
 import { Alert, AppShell, Button, Card, EmptyState, Icon, Loading, PageHeader, Segmented, Skeleton, TextArea, TextInput } from "@/components/ui";
 import styles from "../requests/requests.module.css";
@@ -47,6 +47,9 @@ export default function NewCoverPage() {
 
   const eventId = typeof router.query.eventId === "string" ? router.query.eventId : null;
   const clashWith = typeof router.query.clashWith === "string" ? router.query.clashWith : null;
+
+  // The page this was opened from, for Back.
+  const from = safeNextPath(router.query.from);
 
   const [shift, setShift] = useState<ShiftInfo | null>(null);
   const [shiftMissing, setShiftMissing] = useState(false);
@@ -186,7 +189,7 @@ export default function NewCoverPage() {
   if (!eventId || (loaded && (!shift || shiftMissing))) {
     return (
       <AppShell>
-        <PageHeader title={<>Find someone <em>to cover</em></>} />
+        <PageHeader back={from ?? "/calendar"} title={<>Find someone <em>to cover</em></>} />
         <EmptyState
           icon="briefcase"
           title="No shift to cover"
@@ -216,13 +219,15 @@ export default function NewCoverPage() {
   if (saved) {
     return (
       <AppShell>
-        <PageHeader title={<>New <em>cover request</em></>} />
+        <PageHeader back={from ?? "/requests"} title={<>New <em>cover request</em></>} />
         <MessageReady
           title="Cover request saved"
           intro={`Now send it to ${saved.coworkerName} on WhatsApp. Their answer lands on your My Requests page.`}
           waUrl={saved.waUrl}
-          backHref="/requests"
-          backLabel="Back to my requests"
+          links={[
+            { href: "/requests", label: "Go to my requests", icon: "inbox" },
+            { href: shift ? `/calendar?day=${shift.date}` : "/calendar", label: "Back to my calendar", icon: "calendar" },
+          ]}
         />
       </AppShell>
     );
@@ -233,7 +238,7 @@ export default function NewCoverPage() {
   return (
     <AppShell>
       <PageHeader
-        back={clashWith ? `/calendar` : "/requests"}
+        back={from ?? (shift ? `/calendar?day=${shift.date}` : "/calendar")}
         title={<>Cover <em>or swap</em></>}
         subtitle="Send a coworker a link to answer. Your boss approves it after that."
       />
@@ -388,7 +393,7 @@ export default function NewCoverPage() {
           variant="link"
           size="sm"
           block
-          href={eventId ? `/requests/new?eventId=${eventId}${clashWith ? `&clashWith=${clashWith}` : ""}` : "/requests/new"}
+          href={eventId ? `/requests/new?eventId=${eventId}${clashWith ? `&clashWith=${clashWith}` : ""}${from ? `&from=${encodeURIComponent(from)}` : ""}` : "/requests/new"}
         >
           Ask my boss directly instead
         </Button>

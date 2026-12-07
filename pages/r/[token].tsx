@@ -17,6 +17,7 @@ import { formatRange } from "@/lib/dates";
 import type { SwapShift } from "@/lib/cover";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { stripResponseLine } from "@/lib/message-text";
+import { useAccountHome } from "@/lib/use-account-home";
 import { PublicBrand } from "@/components/PublicBrand";
 import styles from "./boss.module.css";
 
@@ -154,11 +155,12 @@ export default function BossResponsePage() {
     }
   }
 
+  const home = useAccountHome();
   const buttonsDisabled = busy || state !== "ready";
 
   return (
     <AppShell nav={false}>
-      <PublicBrand />
+      <PublicBrand home={home} />
 
       {state === "loading" && <Skeleton height={180} count={2} />}
 
@@ -247,9 +249,27 @@ export default function BossResponsePage() {
             </Alert>
           )}
           {(state === "answered" || state === "done") && (
-            <Button variant="ghost" href={`/r/${encodeURIComponent(token ?? "")}/summary`}>
-              Approved off days this month
-            </Button>
+            <div className={ui.stack}>
+              {home ? (
+                <Button icon={home.boss ? "home" : "inbox"} href={home.href}>
+                  {home.boss ? "Back to boss home" : "Back to my requests"}
+                </Button>
+              ) : (
+                hasAccount && (
+                  <Button icon="home" href="/boss">
+                    Open my boss account
+                  </Button>
+                )
+              )}
+              {home?.boss && (
+                <Button variant="ghost" icon="calendar" href={`/boss/roster?week=${request.request_date}`}>
+                  See that week&apos;s roster
+                </Button>
+              )}
+              <Button variant="ghost" href={`/r/${encodeURIComponent(token ?? "")}/summary`}>
+                Approved off days this month
+              </Button>
+            </div>
           )}
 
           {state === "ready" && (

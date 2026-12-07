@@ -308,8 +308,8 @@ export default function HomePage() {
           <Button
             href={
               firstClash.shiftEvent.id && firstClash.classEvent.id
-                ? `/requests/new?eventId=${firstClash.shiftEvent.id}&clashWith=${firstClash.classEvent.id}`
-                : "/requests/new"
+                ? `/requests/new?eventId=${firstClash.shiftEvent.id}&clashWith=${firstClash.classEvent.id}&from=/`
+                : "/requests/new?from=/"
             }
           >
             Ask boss to change my shift
@@ -331,7 +331,7 @@ export default function HomePage() {
       tone: "green",
       title: <>All clear <em>this week</em></>,
       body: "No clashes between your classes and shifts. Need a day off anyway?",
-      action: <Button href="/requests/new">Ask for a day off</Button>,
+      action: <Button href="/requests/new?from=/">Ask for a day off</Button>,
     };
   }
 
@@ -474,7 +474,7 @@ export default function HomePage() {
         <TileRow label="Quick actions">
           <Tile icon="upload" label="Import" href="/import" />
           <Tile icon="calendar" label="Calendar" href="/calendar" />
-          <Tile icon="send" label="Ask boss" href="/requests/new" />
+          <Tile icon="send" label="Ask boss" href="/requests/new?from=/" />
           <Tile icon="inbox" label="Requests" href="/requests" badge={pending ?? 0} />
           <Tile icon="download" label="Export .ics" onClick={exportIcs} />
         </TileRow>

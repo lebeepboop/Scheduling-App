@@ -121,6 +121,23 @@
   min-height: 40px;
   margin-bottom: 6px;
 }
+.backBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 40px;
+  margin-left: -8px;
+  padding: 0 12px 0 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: none;
+}
+.backBtn:hover { background: var(--surface-2); color: var(--text); }
 .pageTitle { margin: 0; font-size: 1.85rem; }
 .pageSubtitle { margin: 0; color: var(--text-2); }
 

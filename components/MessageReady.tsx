@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Card, ui } from "@/components/ui";
+import { Button, Card, ui, type IconName } from "@/components/ui";
 import { messageFromWaUrl } from "@/lib/message-text";
 
 // Shown after an API call prepares a WhatsApp message: the student taps a
@@ -10,8 +10,7 @@ export function MessageReady({
   title,
   intro,
   waUrl,
-  backHref,
-  backLabel,
+  links,
   onBack,
 }: {
   title: string;
@@ -19,8 +18,8 @@ export function MessageReady({
   /** Full wa.me URL built by the server. The message text is decoded from it,
    * so the preview and copy ALWAYS include the /r/ or /c/ link. */
   waUrl: string;
-  backHref?: string;
-  backLabel?: string;
+  /** Where to go next. */
+  links?: { href: string; label: string; icon: IconName }[];
   onBack?: () => void;
 }) {
   const text = messageFromWaUrl(waUrl);
@@ -84,11 +83,13 @@ export function MessageReady({
       >
         {text}
       </p>
-      {backHref && (
-        <div style={{ marginTop: 8 }}>
-          <Button variant="link" size="sm" href={backHref}>
-            {backLabel ?? "Back"}
-          </Button>
+      {links && (
+        <div className={ui.stack} style={{ marginTop: 14 }}>
+          {links.map((l) => (
+            <Button key={l.href} variant="ghost" icon={l.icon} href={l.href}>
+              {l.label}
+            </Button>
+          ))}
         </div>
       )}
     </Card>

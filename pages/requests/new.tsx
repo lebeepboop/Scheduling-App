@@ -9,7 +9,7 @@ import { swapOf, type ReturnColumns, type SwapShift } from "@/lib/cover";
 import { shiftRangesOverlap } from "@/lib/clash";
 import { DayPicker } from "@/components/DayPicker";
 import { manualRequestMessage } from "@/lib/manual-templates";
-import { calendarNextUrl } from "@/lib/safe-path";
+import { calendarNextUrl, safeNextPath } from "@/lib/safe-path";
 import { MessageReady } from "@/components/MessageReady";
 import type { Event } from "@/lib/types";
 import type { RequestLanguage } from "@/lib/request-schema";
@@ -43,6 +43,9 @@ export default function NewRequestPage() {
   const eventId = typeof router.query.eventId === "string" ? router.query.eventId : null;
   const clashWith = typeof router.query.clashWith === "string" ? router.query.clashWith : null;
   const coverId = typeof router.query.coverId === "string" ? router.query.coverId : null;
+
+  // The page this was opened from, for Back.
+  const from = safeNextPath(router.query.from);
 
   const [shift, setShift] = useState<Event | null>(null);
   const [clashEvent, setClashEvent] = useState<Event | null>(null);
@@ -270,13 +273,15 @@ export default function NewRequestPage() {
   if (saved) {
     return (
       <AppShell>
-        <PageHeader title={<>New <em>request</em></>} />
+        <PageHeader back={from ?? "/requests"} title={<>New <em>request</em></>} />
         <MessageReady
           title="Request saved"
           intro={`Now send it to ${saved.bossName} on WhatsApp.`}
           waUrl={saved.waUrl}
-          backHref="/requests"
-          backLabel="Back to my requests"
+          links={[
+            { href: "/requests", label: "Go to my requests", icon: "inbox" },
+            { href: `/calendar?day=${form.request_date}`, label: "Back to my calendar", icon: "calendar" },
+          ]}
         />
       </AppShell>
     );
@@ -297,7 +302,7 @@ export default function NewRequestPage() {
   return (
     <AppShell>
       <PageHeader
-        back={state === "review" ? undefined : "/requests"}
+        back={state === "review" ? () => setState("form") : from ?? "/requests"}
         title={state === "form" ? <>Ask for <em>time off</em></> : <>Check your <em>message</em></>}
         subtitle={
           state === "form"
@@ -397,7 +402,7 @@ export default function NewRequestPage() {
             />
           )}
           {shift && !coverId && (
-            <Button variant="ghost" size="sm" block icon="user" style={{ marginBottom: 14 }} href={`/cover/new?eventId=${shift.id}${clashEvent ? `&clashWith=${clashEvent.id}` : ""}`}>
+            <Button variant="ghost" size="sm" block icon="user" style={{ marginBottom: 14 }} href={`/cover/new?eventId=${shift.id}${clashEvent ? `&clashWith=${clashEvent.id}` : ""}${from ? `&from=${encodeURIComponent(from)}` : ""}`}>
               Find someone to cover or swap
             </Button>
           )}
