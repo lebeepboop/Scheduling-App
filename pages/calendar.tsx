@@ -4,6 +4,9 @@ import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { findClashes, type Clash } from "@/lib/clash";
 import { eventInputSchema } from "@/lib/event-schema";
+import { isDismissed, dismiss } from "@/lib/dismissed";
+import type { ForgottenShift } from "@/lib/roster-check";
+import { ForgottenShifts, forgottenKey } from "@/components/ForgottenShifts";
 import {
   addDaysIso,
   formatRange,
@@ -51,6 +54,12 @@ export default function CalendarPage() {
   const [reload, setReload] = useState(0);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+
+  // "Your boss forgot" check. Optional: if it fails, the page still works.
+  const [forgotten, setForgotten] = useState<ForgottenShift[]>([]);
+  const [approvedOffIds, setApprovedOffIds] = useState<string[]>([]);
+  const [remindingKey, setRemindingKey] = useState<string | null>(null);
+  const [remindError, setRemindError] = useState<string | null>(null);
 
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ kind: "class", title: "", date: "", start_time: "", end_time: "", location: "" });
@@ -111,7 +120,50 @@ export default function CalendarPage() {
     };
   }, [session, from, to, reload]);
 
-  const clashes = useMemo<Clash[]>(() => findClashes(events), [events]);
+  // Optional "boss forgot" check — all weeks. If it fails, the calendar still works.
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    fetch("/api/requests/roster-check", {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        setApprovedOffIds(data.approvedOffShiftIds ?? []);
+        setForgotten(
+          ((data.forgotten ?? []) as ForgottenShift[]).filter((f) => !isDismissed(forgottenKey(f))),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session, reload]);
+
+  // Re-run the check silently (no skeleton) after events change.
+  async function refreshRosterCheck() {
+    if (!session) return;
+    try {
+      const res = await fetch("/api/requests/roster-check", {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      setApprovedOffIds(data.approvedOffShiftIds ?? []);
+      setForgotten(
+        ((data.forgotten ?? []) as ForgottenShift[]).filter((f) => !isDismissed(forgottenKey(f))),
+      );
+    } catch {
+      // keep the previous warnings
+    }
+  }
+
+  const approvedOff = useMemo(() => new Set(approvedOffIds), [approvedOffIds]);
+  const clashes = useMemo<Clash[]>(
+    () => findClashes(events.filter((e) => !approvedOff.has(e.id!))),
+    [events, approvedOff],
+  );
   const clashedIds = useMemo(() => {
     const ids = new Set<string>();
     for (const c of clashes) {
@@ -178,6 +230,7 @@ export default function CalendarPage() {
       if (created.date >= from && created.date <= to) setEvents((prev) => [...prev, created]);
       setShowForm(false);
       setForm({ kind: "class", title: "", date: "", start_time: "", end_time: "", location: "" });
+      void refreshRosterCheck();
     } catch (e: any) {
       setFormError(e.message);
     } finally {
@@ -197,9 +250,41 @@ export default function CalendarPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Delete failed");
       setEvents((prev) => prev.filter((e) => e.id !== id));
+      // A deleted shift can't be forgotten — drop its warning straight away,
+      // then re-check for anything else that changed.
+      setForgotten((prev) => prev.filter((f) => f.event_id !== id));
+      void refreshRosterCheck();
     } catch (e: any) {
       setDeleteError(e.message ?? "Delete failed");
     }
+  }
+
+  async function remindBoss(f: ForgottenShift) {
+    if (!session) return;
+    setRemindingKey(forgottenKey(f));
+    setRemindError(null);
+    try {
+      const res = await fetch(`/api/requests/${f.request_id}/remind`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ event_id: f.event_id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Could not prepare the reminder");
+      window.location.href = data.wa_url;
+    } catch (e: any) {
+      setRemindError(e.message ?? "Could not prepare the reminder");
+    } finally {
+      setRemindingKey(null);
+    }
+  }
+
+  function notThisJob(f: ForgottenShift) {
+    dismiss(forgottenKey(f));
+    setForgotten((prev) => prev.filter((item) => forgottenKey(item) !== forgottenKey(f)));
   }
 
   if (authBusy) {
@@ -309,6 +394,14 @@ export default function CalendarPage() {
             <IconButton icon="logout" label="Sign out" plain onClick={() => supabaseBrowser().auth.signOut()} />
           </div>
         }
+      />
+
+      {remindError && <Alert tone="error">{remindError}</Alert>}
+      <ForgottenShifts
+        items={forgotten}
+        onRemind={remindBoss}
+        onDismiss={notThisJob}
+        remindingId={remindingKey}
       />
 
       {clashes.map((c, i) => (
@@ -450,6 +543,9 @@ export default function CalendarPage() {
                       end={e.end_time}
                       location={e.location}
                       clash={clashedIds.has(e.id!)}
+                      meta={
+                        approvedOff.has(e.id!) ? <span>Approved off</span> : undefined
+                      }
                       trailing={
                         <IconButton icon="trash" label={`Delete ${e.title}`} plain onClick={() => deleteEvent(e.id!)} />
                       }

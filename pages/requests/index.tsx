@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
 import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
+import { formatMonth, formatMyDate } from "@/lib/boss-side";
+import type { RosterReminder } from "@/lib/roster-reminder";
 import {
   Alert,
   AppShell,
@@ -49,6 +51,10 @@ export default function MyRequestsPage() {
   const [filter, setFilter] = useState<StatusFilter>("pending");
   const [nudgingId, setNudgingId] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  // Roster reminders for next month. Optional: a failure hides the cards only.
+  const [reminders, setReminders] = useState<RosterReminder[] | null>(null);
+  const [sendingReminder, setSendingReminder] = useState<string | null>(null);
+  const [reminderError, setReminderError] = useState<string | null>(null);
 
   useEffect(() => {
     supabaseBrowser().auth.getSession().then(({ data }) => {
@@ -88,6 +94,23 @@ export default function MyRequestsPage() {
     };
   }, [session, reload]);
 
+  // Approved days off for NEXT month, grouped by boss. Optional fetch.
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    fetch("/api/requests/roster-reminder", {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setReminders(data.reminders ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session, reload]);
+
   async function nudge(req: RequestRow) {
     if (!session) return;
     setNudgingId(req.id);
@@ -118,6 +141,18 @@ export default function MyRequestsPage() {
 
   const visible = requests.filter((r) => r.status === filter);
 
+  async function sendReminder(reminder: RosterReminder) {
+    if (!session) return;
+    setSendingReminder(reminder.key);
+    setReminderError(null);
+    try {
+      // wa_url is built server-side from the saved phone + template.
+      window.location.href = reminder.wa_url;
+    } finally {
+      setSendingReminder(null);
+    }
+  }
+
   return (
     <AppShell>
       <PageHeader
@@ -140,6 +175,33 @@ export default function MyRequestsPage() {
           count: state === "ready" ? requests.filter((r) => r.status === s).length : undefined,
         }))}
       />
+
+      {reminderError && <ErrorState message={reminderError} />}
+      {reminders && reminders.length > 0 && (
+        <>
+          {reminders.map((r) => (
+            <Card key={r.key}>
+              <p className={styles.cardTop} style={{ margin: 0 }}>
+                <span className={styles.date}>
+                  Days off in {formatMonth(r.month)}, approved by {r.boss_name}
+                </span>
+              </p>
+              <p className={styles.reason}>{r.dates.map(formatMyDate).join(", ")}</p>
+              <p className={styles.meta}>
+                Send these days to {r.boss_name} before they make next month&apos;s roster.
+              </p>
+              <Button
+                variant="accent"
+                icon="whatsapp"
+                loading={sendingReminder === r.key}
+                onClick={() => sendReminder(r)}
+              >
+                Send reminder on WhatsApp
+              </Button>
+            </Card>
+          ))}
+        </>
+      )}
 
       {state === "loading" && <Skeleton height={110} count={2} />}
       {state === "error" && (

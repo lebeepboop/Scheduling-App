@@ -40,10 +40,18 @@ export default function RosterSummaryPage() {
   const [state, setState] = useState<State>("loading");
   const [error, setError] = useState<string | null>(null);
 
-  // Default to the current Asia/Kuala_Lumpur month once mounted.
+  // Open on ?month=YYYY-MM when valid; otherwise the current MYT month.
+  // Wait for router.isReady so the query exists on a hard refresh.
   useEffect(() => {
-    setMonth(mytCurrentMonth());
-  }, []);
+    if (!router.isReady) return;
+    if (month) return; // user (or the URL init) already chose a month
+    const q = router.query.month;
+    if (typeof q === "string" && MONTH_RE.test(q)) {
+      setMonth(q);
+    } else {
+      setMonth(mytCurrentMonth());
+    }
+  }, [router.isReady, router.query.month, month]);
 
   const load = useCallback(
     async (signalCancelled: () => boolean) => {

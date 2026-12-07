@@ -21,6 +21,18 @@ export function formatMyDate(iso: string): string {
   }).format(d);
 }
 
+// "2027-01" -> "January 2027". Anything that isn't a valid YYYY-MM month is
+// returned unchanged (e.g. garbage passes straight through).
+export function formatMonth(month: string): string {
+  const m = MONTH_RE.exec(month);
+  if (!m) return month;
+  return new Intl.DateTimeFormat("en-MY", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${month}-01T00:00:00Z`));
+}
+
 // Decided timestamp (ISO, UTC) -> "Sun, 13 Dec 2026, 3:10 PM" in MYT.
 export function formatMyDateTime(ts: string): string {
   const d = new Date(ts);

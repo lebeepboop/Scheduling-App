@@ -3,6 +3,11 @@ import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { findClashes } from "@/lib/clash";
 import { addDaysIso, MYT_LABEL, mytTodayIso, mytWeekStartIso, weekDays } from "@/lib/dates";
+import { isDismissed, dismiss } from "@/lib/dismissed";
+import type { ForgottenShift } from "@/lib/roster-check";
+import { isNearMonthEnd, type RosterReminder } from "@/lib/roster-reminder";
+import { formatMonth, formatMyDate } from "@/lib/boss-side";
+import { ForgottenShifts, forgottenKey } from "@/components/ForgottenShifts";
 import type { Event } from "@/lib/types";
 import {
   AppShell,
@@ -66,6 +71,17 @@ export default function HomePage() {
   const [reload, setReload] = useState(0);
   const [exportError, setExportError] = useState<string | null>(null);
 
+  // "Your boss forgot" check. Optional: if it fails, the page still works.
+  const [forgotten, setForgotten] = useState<ForgottenShift[]>([]);
+  const [approvedOffIds, setApprovedOffIds] = useState<string[]>([]);
+  const [remindingKey, setRemindingKey] = useState<string | null>(null);
+  const [remindError, setRemindError] = useState<string | null>(null);
+
+  // Roster-reminder prompt (next month), only near month end, hidden once
+  // sent or dismissed. Optional: a failure hides the card only.
+  const [reminders, setReminders] = useState<RosterReminder[] | null>(null);
+  const [dismissedReminders, setDismissedReminders] = useState<string[]>([]);
+
   useEffect(() => {
     const sb = supabaseBrowser();
     sb.auth.getSession().then(({ data }) => {
@@ -108,24 +124,48 @@ export default function HomePage() {
         }
       })
       .catch(() => {});
+    // The boss-forgot check is optional too: a failure just hides the warnings.
+    fetch("/api/requests/roster-check", { headers: auth })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) {
+          setApprovedOffIds(data.approvedOffShiftIds ?? []);
+          setForgotten(
+            ((data.forgotten ?? []) as ForgottenShift[]).filter((f) => !isDismissed(forgottenKey(f))),
+          );
+        }
+      })
+      .catch(() => {});
+    // Roster reminders for next month — only fetched near month end.
+    if (isNearMonthEnd(mytTodayIso())) {
+      fetch("/api/requests/roster-reminder", { headers: auth })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!cancelled && data) setReminders((data.reminders ?? []) as RosterReminder[]);
+        })
+        .catch(() => {});
+    }
     return () => {
       cancelled = true;
     };
   }, [session, days, reload]);
+
+  const approvedOff = useMemo(() => new Set(approvedOffIds), [approvedOffIds]);
 
   const week = useMemo(() => {
     const today = mytTodayIso();
     const now = mytNowHHMM();
     const isPast = (e: Event) => e.date < today || (e.date === today && e.end_time <= now && e.end_time > e.start_time);
     const classes = events.filter((e) => e.kind === "class");
-    const shifts = events.filter((e) => e.kind === "shift");
+    // Approved-off shifts stay visible but leave clash detection and hours.
+    const shifts = events.filter((e) => e.kind === "shift" && !approvedOff.has(e.id!));
     const shiftMin = shifts.reduce((sum, e) => sum + durationMin(e), 0);
     const shiftDoneMin = shifts.filter(isPast).reduce((sum, e) => sum + durationMin(e), 0);
     const upcoming = events
       .filter((e) => !isPast(e))
       .sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time))
       .slice(0, 3);
-    const clashes = findClashes(events);
+    const clashes = findClashes(events.filter((e) => !approvedOff.has(e.id!)));
     const clashIds = new Set(clashes.flatMap((c) => [c.classEvent.id, c.shiftEvent.id]));
     return {
       today,
@@ -137,7 +177,35 @@ export default function HomePage() {
       clashes,
       clashIds,
     };
-  }, [events]);
+  }, [events, approvedOff]);
+
+  async function remindBoss(f: ForgottenShift) {
+    if (!session) return;
+    setRemindingKey(forgottenKey(f));
+    setRemindError(null);
+    try {
+      const res = await fetch(`/api/requests/${f.request_id}/remind`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ event_id: f.event_id }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Could not prepare the reminder");
+      window.location.href = data.wa_url;
+    } catch (e: any) {
+      setRemindError(e.message ?? "Could not prepare the reminder");
+    } finally {
+      setRemindingKey(null);
+    }
+  }
+
+  function notThisJob(f: ForgottenShift) {
+    dismiss(forgottenKey(f));
+    setForgotten((prev) => prev.filter((item) => forgottenKey(item) !== forgottenKey(f)));
+  }
 
   async function exportIcs() {
     if (!session) return;
@@ -262,6 +330,53 @@ export default function HomePage() {
 
       <HeroCard {...heroProps()} />
 
+      {remindError && <ErrorState message={remindError} />}
+      <ForgottenShifts
+        items={forgotten}
+        onRemind={remindBoss}
+        onDismiss={notThisJob}
+        remindingId={remindingKey}
+      />
+
+      {reminders && reminders.length > 0 && (
+        <>
+          {reminders
+            .filter((r) => !dismissedReminders.includes(`${r.key}:${r.month}`) && !isDismissed(`${r.key}:${r.month}`))
+            .map((r) => (
+              <Card key={r.key}>
+                <p className={ui.muted} style={{ margin: "0 0 6px" }}>
+                  Days off in {formatMonth(r.month)}, approved by {r.boss_name}
+                </p>
+                <p style={{ margin: "0 0 12px", fontWeight: 600 }}>{r.dates.map(formatMyDate).join(", ")}</p>
+                <div className={ui.row}>
+                  <Button
+                    size="sm"
+                    variant="accent"
+                    icon="whatsapp"
+                    onClick={() => {
+                      window.location.href = r.wa_url;
+                      dismiss(`${r.key}:${r.month}`);
+                      setDismissedReminders((prev) => [...prev, `${r.key}:${r.month}`]);
+                    }}
+                  >
+                    Send reminder on WhatsApp
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      dismiss(`${r.key}:${r.month}`);
+                      setDismissedReminders((prev) => [...prev, `${r.key}:${r.month}`]);
+                    }}
+                  >
+                    Dismiss
+                  </Button>
+                </div>
+              </Card>
+            ))}
+        </>
+      )}
+
       <Section title="Quick actions">
         <TileRow label="Quick actions">
           <Tile icon="upload" label="Import" href="/import" />
@@ -335,8 +450,13 @@ export default function HomePage() {
                 start={e.start_time}
                 end={e.end_time}
                 location={e.location}
-                clash={week.clashIds.has(e.id)}
-                meta={<span>{e.date === week.today ? "Today" : dayName(e.date)}</span>}
+                clash={week.clashIds.has(e.id!)}
+                meta={
+                  <span>
+                    {e.date === week.today ? "Today" : dayName(e.date)}
+                    {approvedOff.has(e.id!) ? " · Approved off" : ""}
+                  </span>
+                }
               />
             ))}
           </Card>
