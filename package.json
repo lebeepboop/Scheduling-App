@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "cross-env TZ=UTC tsx lib/clash.test.ts && cross-env TZ=UTC tsx lib/export-ics.test.ts && cross-env TZ=UTC tsx lib/whatsapp.test.ts && cross-env TZ=UTC tsx lib/requests.test.ts && cross-env TZ=UTC tsx lib/boss-side.test.ts"
+    "test": "cross-env TZ=UTC tsx lib/clash.test.ts && cross-env TZ=UTC tsx lib/export-ics.test.ts && cross-env TZ=UTC tsx lib/whatsapp.test.ts && cross-env TZ=UTC tsx lib/requests.test.ts && cross-env TZ=UTC tsx lib/boss-side.test.ts && cross-env TZ=UTC tsx lib/staff-ticks.test.ts && cross-env TZ=UTC tsx lib/expand-repeats.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

@@ -2,11 +2,14 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { requireUser } from "@/lib/api-auth";
 import { askIlmu } from "@/lib/ilmu";
 import { buildWaUrl } from "@/lib/whatsapp";
+import { tokenExpired } from "@/lib/requests";
+import { mytTodayIso } from "@/lib/dates";
+import { appBaseUrl } from "@/lib/server-url";
 
 // POST /api/requests/[id]/nudge — draft a short, friendly follow-up via ILMU
 // and open a fresh wa.me link. Only allowed while the request is still
-// pending. Overdue-ness is computed at read time; nudging just records
-// nudged_at / nudge_count.
+// pending and the approval link is still valid. Overdue-ness is computed at
+// read time; nudging just records nudged_at / nudge_count.
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") {
@@ -30,6 +33,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (request.status !== "pending") {
     return res.status(409).json({ error: "Only pending requests can be nudged" });
   }
+  if (tokenExpired(request.created_at, request.request_date, mytTodayIso())) {
+    return res.status(409).json({
+      error: "The approval link for this request has expired. Please send a new request to your boss.",
+    });
+  }
 
   const SYSTEM = `You are ILMU, helping Malaysian working students communicate with their part-time job bosses over WhatsApp. Write natural, respectful, concise messages. Do not include links.`;
   const prompt = [
@@ -48,7 +56,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(502).json({ error: e.message ?? "ILMU nudge draft failed" });
   }
 
-  const waUrl = buildWaUrl(request.boss_phone, followUp);
+  // ILMU writes only the message text (no links); the approval link is
+  // appended here so the boss can respond directly from the follow-up.
+  const followUpWithLink = `${followUp}\n\nPlease respond here: ${appBaseUrl()}/r/${request.token}`;
+  const waUrl = buildWaUrl(request.boss_phone, followUpWithLink);
 
   const { data: updated, error: updateError } = await auth.client
     .from("requests")

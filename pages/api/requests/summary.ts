@@ -42,11 +42,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   // same rule as the approval page.
   const { data: request, error } = await db
     .from("requests")
-    .select("boss_phone, created_at")
+    .select("boss_phone, request_date, created_at")
     .eq("token", token)
     .maybeSingle();
   if (error || !request) return generic404(res);
-  if (tokenExpired(request.created_at, mytTodayIso())) return generic404(res);
+  if (tokenExpired(request.created_at, request.request_date, mytTodayIso())) return generic404(res);
 
   // One query: this boss's approved requests in the month range
   // (wall-clock date columns, so the range is [first, next-first)).

@@ -71,7 +71,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     .eq("token", token)
     .maybeSingle();
   if (error || !request) return generic404(res);
-  if (tokenExpired(request.created_at, mytTodayIso())) return generic404(res);
+  if (tokenExpired(request.created_at, request.request_date, mytTodayIso())) return generic404(res);
 
   if (req.method === "GET") {
     const [studentName, others] = await Promise.all([

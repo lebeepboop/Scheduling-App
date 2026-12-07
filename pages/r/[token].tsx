@@ -101,11 +101,10 @@ export default function BossResponsePage() {
       if (!res.ok) {
         if (res.status === 409) {
           // Already decided (double tap or answered elsewhere). The local
-          // state may still say "pending" — re-fetch so the REAL saved
-          // answer (status, note, time) is shown, never "responded: pending".
-          let cancelled = false;
-          void load(() => cancelled);
-          cancelled = true;
+          // state may still say "pending" — re-fetch and AWAIT it so the
+          // real saved answer (status, note, time) is rendered, never
+          // "responded: pending".
+          await load(() => false);
           return;
         }
         throw new Error(data.error ?? "Failed to send response");
@@ -141,7 +140,7 @@ export default function BossResponsePage() {
         <EmptyState
           icon="x"
           title="This link doesn't work"
-          body="It may be wrong or more than 14 days old. Ask your staff member to send a new one."
+          body="It may be wrong or expired. Ask your staff member to send a new one."
         />
       )}
 

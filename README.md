@@ -43,7 +43,7 @@ approve/reject via a unique public link in the message.
 - `supabase/migrations/003_requests.sql` — `requests` table + RLS (own-rows only) + `(user_id, status)` index
 - `lib/request-schema.ts` — shared zod schemas (draft input, create input, boss decision)
 - `lib/whatsapp.ts` — Malaysian phone normalization → wa.me format, `buildWaUrl()`
-- `lib/requests.ts` — read-time overdue (`NUDGE_AFTER_DAYS = 2`) and token expiry (`TOKEN_EXPIRY_DAYS = 14`) helpers
+- `lib/requests.ts` — read-time overdue (`NUDGE_AFTER_DAYS = 2`) and boss-link expiry (`LINK_VALID_DAYS = 30`, counted from the later of the created date and the requested date) helpers
 - `lib/whatsapp.test.ts`, `lib/requests.test.ts` — tsx + node:assert tests (run via `npm test`)
 - `pages/api/requests/draft.ts` — POST, drafts the WhatsApp message with ILMU (nothing saved)
 - `pages/api/requests/index.ts` — POST saves the request (pending) + returns the wa.me URL; GET lists the user's requests with an `overdue` flag
@@ -56,7 +56,9 @@ approve/reject via a unique public link in the message.
 
 ### Setup
 
-Run `supabase/migrations/003_requests.sql` in the Supabase SQL editor. Add
+Run `supabase/migrations/003_requests.sql` in the Supabase SQL editor, then
+`005_lock_request_decisions.sql` (column-level grants that stop students from
+setting `status` directly; safe to run twice). Add
 `APP_BASE_URL` (public URL of the app) to `.env.local` — it is used to build
 the boss approval link embedded in the WhatsApp message.
 
@@ -65,6 +67,6 @@ the boss approval link embedded in the WhatsApp message.
 1. Calendar clash banner → "Ask boss to change my shift" → `/requests/new?eventId=<shiftId>&clashWith=<classId>` (or open `/requests/new` directly).
 2. Student fills in the date, reason, boss name and WhatsApp number; the shift and clashing class are prefilled when linked from a clash.
 3. "Draft with ILMU" writes a polite message in English, Bahasa Melayu or Manglish; the student can regenerate or edit it.
-4. "Send via WhatsApp" saves the request as pending and opens `wa.me` with the message plus the boss approval link (`/r/<token>`, tokens expire after 14 days).
+4. "Send via WhatsApp" saves the request as pending and opens `wa.me` with the message plus the boss approval link (`/r/<token>`, links stay valid for 30 days from the later of the created date and the requested date).
 5. The boss opens the link on their phone and Approves/Rejects with an optional note; the student sees the status on My Requests.
-6. If a request is still pending after 2 days (read-time check on `created_at`, no cron), My Requests shows "Nudge boss" — ILMU drafts a short follow-up and a new wa.me link opens; `nudged_at`/`nudge_count` are recorded.
+6. If a request is still pending after 2 days (read-time check on `created_at`, no cron), My Requests shows "Nudge boss" — ILMU drafts a short follow-up and a new wa.me link opens with the approval link appended; `nudged_at`/`nudge_count` are recorded. Nudging is refused (409) once the approval link has expired — send a new request instead.

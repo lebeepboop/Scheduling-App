@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { isOverdue, tokenExpired, NUDGE_AFTER_DAYS, TOKEN_EXPIRY_DAYS } from "./requests";
+import { isOverdue, tokenExpired, NUDGE_AFTER_DAYS, LINK_VALID_DAYS } from "./requests";
 
 // A request created 9am MYT on 2026-12-03 (= 01:00 UTC).
 const createdDec3 = "2026-12-03T01:00:00+00:00";
@@ -8,8 +8,8 @@ const tests: [string, () => void][] = [
   [`NUDGE_AFTER_DAYS defaults to 2`, () => {
     assert.equal(NUDGE_AFTER_DAYS, 2);
   }],
-  [`TOKEN_EXPIRY_DAYS defaults to 14`, () => {
-    assert.equal(TOKEN_EXPIRY_DAYS, 14);
+  [`LINK_VALID_DAYS defaults to 30`, () => {
+    assert.equal(LINK_VALID_DAYS, 30);
   }],
   ["fresh pending request is not overdue", () => {
     assert.equal(isOverdue({ status: "pending", created_at: createdDec3 }, "2026-12-04"), false);
@@ -36,14 +36,31 @@ const tests: [string, () => void][] = [
     assert.equal(isOverdue({ status: "pending", created_at: "2026-12-03T16:30:00+00:00" }, "2026-12-06"), true);
     assert.equal(isOverdue({ status: "pending", created_at: "2026-12-03T16:30:00+00:00" }, "2026-12-05"), false);
   }],
-  [`token ${TOKEN_EXPIRY_DAYS} days old is expired`, () => {
-    assert.equal(tokenExpired(createdDec3, "2026-12-17"), true);
+  [`token expires ${LINK_VALID_DAYS} days after creation`, () => {
+    assert.equal(tokenExpired(createdDec3, null, "2027-01-02"), true);
   }],
   ["token the day before expiry is still valid", () => {
-    assert.equal(tokenExpired(createdDec3, "2026-12-16"), false);
+    assert.equal(tokenExpired(createdDec3, null, "2027-01-01"), false);
   }],
   ["token expiry ignores status", () => {
-    assert.equal(tokenExpired("2026-01-01T00:00:00+00:00", "2026-12-04"), true);
+    assert.equal(tokenExpired("2026-01-01T00:00:00+00:00", null, "2026-12-04"), true);
+  }],
+  ["request_date two months after creation is still valid on that date", () => {
+    // Created Oct 1 for Dec 1: expiry runs from Dec 1, so Dec 1 itself works.
+    assert.equal(
+      tokenExpired("2026-10-01T01:00:00+00:00", "2026-12-01", "2026-12-01"),
+      false,
+    );
+  }],
+  ["request_date before creation counts from creation", () => {
+    assert.equal(
+      tokenExpired("2026-12-03T01:00:00+00:00", "2026-11-20", "2027-01-02"),
+      true,
+    );
+    assert.equal(
+      tokenExpired("2026-12-03T01:00:00+00:00", "2026-11-20", "2027-01-01"),
+      false,
+    );
   }],
 ];
 

@@ -1,4 +1,5 @@
 import type { Event } from "./types";
+import { mytTodayIso } from "./dates";
 
 // Shared ILMU helper — set up on Day 1 so Module 3 (draft messages) can reuse it.
 // Any module that needs the LLM goes through askIlmu() instead of calling the API directly.
@@ -86,6 +87,11 @@ export interface ParsedEvent {
   date: string;
   start_time: string;
   end_time: string;
+  // True ONLY for classes in a regular weekly timetable that gives weekdays
+  // without specific dates ("Mon 8-10"). False for shifts, one-off or
+  // replacement classes, and anything with a specific date. Missing or
+  // non-boolean values are treated as false (see expandRepeats).
+  repeats_weekly?: boolean;
 }
 
 // Flatten the day-grouped roster shape:
@@ -133,6 +139,10 @@ or a work roster (shifts), as text, PDF, or a screenshot.
 
 Rules:
 - kind: "class" for timetable entries, "shift" for work roster entries.
+- repeats_weekly: true ONLY for classes in a regular weekly timetable that gives
+  weekdays without specific dates (e.g. "Mon 8-10" for the semester). It is false
+  (or omitted) for work shifts, one-off or replacement classes, and anything
+  with a specific date ("17 Dec", "esok", "next Monday"). Only classes can repeat.
 - date: ISO format YYYY-MM-DD. Resolve relative dates ("next Monday", "esok") using today's date given below.
 - start_time / end_time: 24-hour HH:MM.
 - Times may be written like "8-10am", "2.30pm", "1130AM – 730PM", "1830-2230" — convert them.
@@ -156,7 +166,7 @@ export interface UploadFile {
 export function parseScheduleBlocks(
   text?: string,
   file?: UploadFile,
-  today = new Date().toISOString().slice(0, 10),
+  today: string = mytTodayIso(),
 ): IlmuBlock[] {
   const blocks: IlmuBlock[] = [];
   if (file) {

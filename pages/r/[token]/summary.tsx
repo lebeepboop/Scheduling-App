@@ -95,7 +95,7 @@ export default function RosterSummaryPage() {
         <EmptyState
           icon="x"
           title="This link doesn't work"
-          body="It may be wrong or more than 14 days old."
+          body="It may be wrong or expired. Ask your staff member to send a new one."
         />
       )}
 

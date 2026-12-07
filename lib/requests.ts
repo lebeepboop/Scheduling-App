@@ -7,8 +7,10 @@ import { addDaysIso } from "./dates";
 // A pending request becomes nudgeable after this many days.
 export const NUDGE_AFTER_DAYS = 2;
 
-// Boss approval links stop working after this many days.
-export const TOKEN_EXPIRY_DAYS = 14;
+// Boss approval links stop working this many days after the later of the
+// request's created date and its request_date — a December off day requested
+// in October must still be approvable in December.
+export const LINK_VALID_DAYS = 30;
 
 interface RequestLike {
   status: string;
@@ -24,10 +26,19 @@ export function isOverdue(req: RequestLike, todayIso: string): boolean {
   return addDaysIso(createdDate, NUDGE_AFTER_DAYS) <= todayIso;
 }
 
-// True when a boss link has expired (created more than TOKEN_EXPIRY_DAYS ago).
-export function tokenExpired(created_at: string, todayIso: string): boolean {
+// True when a boss link has expired: more than LINK_VALID_DAYS after the
+// LATER of the MYT creation date and the request_date itself.
+export function tokenExpired(
+  created_at: string,
+  request_date: string | null | undefined,
+  todayIso: string,
+): boolean {
   const createdDate = mytDateOf(created_at);
-  return addDaysIso(createdDate, TOKEN_EXPIRY_DAYS) <= todayIso;
+  const startDate =
+    request_date && /^\d{4}-\d{2}-\d{2}$/.test(request_date) && request_date > createdDate
+      ? request_date
+      : createdDate;
+  return addDaysIso(startDate, LINK_VALID_DAYS) <= todayIso;
 }
 
 // "2026-12-04T01:00:00+00:00" (9am MYT on Dec 4) -> "2026-12-04".

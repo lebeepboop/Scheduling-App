@@ -3,6 +3,8 @@ import { useRouter } from "next/router";
 import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import type { ParsedEvent } from "@/lib/ilmu";
+import { applyStaffTicks, visibleStaffEvents, staffNameOfShift } from "@/lib/staff-ticks";
+import { expandRepeats, parseRepeatWeeks, DEFAULT_REPEAT_WEEKS, MAX_REPEAT_WEEKS } from "@/lib/expand-repeats";
 import { Alert, AppShell, Button, Card, EmptyState, EventItem, PageHeader, TextInput } from "@/components/ui";
 import styles from "./review.module.css";
 
@@ -11,6 +13,9 @@ import styles from "./review.module.css";
 
 interface DraftEvent extends ParsedEvent {
   _keep: boolean;
+  // Owner resolved ONCE from ILMU's original title, so editing a title later
+  // never changes ownership, ticks or visibility. Never sent to /api/parse.
+  _staff: string | null;
 }
 
 export default function ReviewPage() {
@@ -25,39 +30,35 @@ export default function ReviewPage() {
   const [myName, setMyName] = useState<string | null>(null);
   const [showAllStaff, setShowAllStaff] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
+  // Weekly timetable: whole weeks 1..MAX_REPEAT_WEEKS, counting the first week.
+  const [weeksInput, setWeeksInput] = useState(String(DEFAULT_REPEAT_WEEKS));
 
   useEffect(() => {
     supabaseBrowser().auth.getSession().then(({ data }) => setSession(data.session));
     const raw = sessionStorage.getItem("pendingEvents");
     if (raw) {
       const parsed = JSON.parse(raw);
-      const withKeep = parsed.events.map((e: ParsedEvent) => ({ ...e, _keep: true }));
-      setEvents(withKeep);
+      const drafts: DraftEvent[] = parsed.events.map(
+        (e: ParsedEvent) => ({
+          ...e,
+          _keep: true,
+          repeats_weekly: e.kind === "class" && e.repeats_weekly === true,
+          _staff: e.kind === "shift" ? staffNameOfShift(e.title) : null,
+        }),
+      );
       setSource(parsed.source ?? "");
 
-      // Detect a multi-staff roster: titles like "CARMEN — Shift ..." carry a name prefix.
-      const names = new Set<string>();
-      for (const e of withKeep) {
-        if (e.kind === "shift") {
-          const m = e.title.match(/^([A-Z][A-Za-z]+)\s+—/);
-          if (m) names.add(m[1]);
-        }
-      }
-      const unique = [...names].sort();
-      if (unique.length > 1) {
-        setStaffNames(unique);
-        // Pre-select the name remembered from a previous upload, if any
-        const remembered = localStorage.getItem("myStaffName");
-        if (remembered && unique.includes(remembered)) {
-          setMyName(remembered);
-          setShowAllStaff(false);
-          setEvents(
-            withKeep.map((e: DraftEvent) => ({
-              ...e,
-              _keep: e.title.startsWith(remembered + " —"),
-            })),
-          );
-        }
+      // Multi-staff roster: ALL shifts start unticked until a name is picked;
+      // classes stay ticked. A remembered name goes through the same logic.
+      const remembered = localStorage.getItem("myStaffName");
+      const result = applyStaffTicks(drafts, remembered);
+      setEvents(result.events);
+      setStaffNames(result.staffNames);
+      if (result.staffNames.length > 0 && remembered && result.staffNames.includes(remembered)) {
+        setMyName(remembered);
+        setShowAllStaff(false);
+      } else if (result.staffNames.length > 0) {
+        localStorage.removeItem("myStaffName");
       }
     }
     setLoaded(true);
@@ -68,19 +69,38 @@ export default function ReviewPage() {
     localStorage.setItem("myStaffName", name);
     // Show only that person's shifts — hide everyone else's entirely
     setShowAllStaff(false);
+    // Tick only that person's shifts; classes are never changed
+    const result = applyStaffTicks(events, name);
+    setEvents(result.events);
   }
 
-  const visibleEvents = myName && !showAllStaff
-    ? events.filter((e) => e.title.startsWith(myName + " —") || e.kind === "class")
-    : events;
+  const visibleEvents = visibleStaffEvents(events, staffNames, myName, showAllStaff);
 
   function update(i: number, field: keyof DraftEvent, value: string | boolean) {
     setEvents((prev) => prev.map((e, idx) => (idx === i ? { ...e, [field]: value } : e)));
   }
 
+  // How many events will actually be saved after weekly expansion.
+  const kept = events.filter((e) => e._keep);
+  const hasRepeating = kept.some((e) => e.kind === "class" && e.repeats_weekly === true);
+  const parsedWeeks = hasRepeating ? parseRepeatWeeks(weeksInput) : null;
+  const weeksValid = !hasRepeating || parsedWeeks !== null;
+  const saveCount = expandRepeats(kept, parsedWeeks ?? DEFAULT_REPEAT_WEEKS).length;
+
   async function save() {
-    const kept = events.filter((e) => e._keep);
-    if (kept.length === 0) {
+    const keptNow = events.filter((e) => e._keep);
+    if (keptNow.length === 0) {
+      setError("Nothing selected to save");
+      return;
+    }
+    const repeats = keptNow.some((e) => e.kind === "class" && e.repeats_weekly === true);
+    const weeks = parseRepeatWeeks(weeksInput);
+    if (repeats && weeks === null) {
+      setError(`Number of weeks must be a whole number from 1 to ${MAX_REPEAT_WEEKS}`);
+      return;
+    }
+    const expanded = expandRepeats(keptNow, weeks ?? DEFAULT_REPEAT_WEEKS);
+    if (expanded.length === 0) {
       setError("Nothing selected to save");
       return;
     }
@@ -103,7 +123,7 @@ export default function ReviewPage() {
         body: JSON.stringify({
           text: source,
           save: true,
-          events: kept.map(({ _keep, ...e }) => e),
+          events: expanded,
         }),
       });
       const data = await res.json();
@@ -136,7 +156,8 @@ export default function ReviewPage() {
     );
   }
 
-  const keptCount = events.filter((e) => e._keep).length;
+  const keptCount = saveCount;
+  const weeksInvalid = hasRepeating && !weeksValid;
 
   return (
     <AppShell>
@@ -183,7 +204,24 @@ export default function ReviewPage() {
               start={e.start_time}
               end={e.end_time}
               location={e.location}
-              meta={<span>{e.date}</span>}
+              meta={
+                e.kind === "class" ? (
+                  <span>
+                    {e.date}
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: 8, cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={e.repeats_weekly === true}
+                        onChange={(ev) => update(i, "repeats_weekly", ev.target.checked)}
+                        aria-label={`Repeats weekly: ${e.title}`}
+                      />
+                      Repeats weekly
+                    </label>
+                  </span>
+                ) : (
+                  <span>{e.date}</span>
+                )
+              }
               trailing={
                 <input
                   type="checkbox"
@@ -239,6 +277,9 @@ export default function ReviewPage() {
       </details>
 
       {error && <Alert tone="error">{error}</Alert>}
+      {weeksInvalid && (
+        <Alert tone="error">Number of weeks must be a whole number from 1 to {MAX_REPEAT_WEEKS}</Alert>
+      )}
 
       {!session && (
         <Alert
@@ -254,7 +295,29 @@ export default function ReviewPage() {
         </Alert>
       )}
 
-      <Button icon="check" onClick={save} loading={busy} disabled={keptCount === 0}>
+      {hasRepeating && (
+        <Card>
+          <TextInput
+            label="Number of weeks"
+            hint="How many weeks this weekly timetable runs, counting the first week (1–20)."
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={MAX_REPEAT_WEEKS}
+            step={1}
+            value={weeksInput}
+            error={weeksInvalid ? "Must be a whole number from 1 to 20" : null}
+            onChange={(e) => setWeeksInput(e.target.value)}
+          />
+        </Card>
+      )}
+
+      <Button
+        icon="check"
+        onClick={save}
+        loading={busy}
+        disabled={keptCount === 0 || weeksInvalid}
+      >
         {busy ? "Saving…" : `Save ${keptCount} event${keptCount === 1 ? "" : "s"} to my calendar`}
       </Button>
     </AppShell>
