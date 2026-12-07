@@ -3,13 +3,15 @@ import { useRouter } from "next/router";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { APP_NAME } from "@/lib/app-name";
 import { formatMyDate } from "@/lib/boss-side";
-import { addDaysIso, formatRange, formatWeekLabel, mytWeekStartIso } from "@/lib/dates";
+import { addDaysIso, formatRange, formatTime12h, formatWeekLabel, mytWeekStartIso } from "@/lib/dates";
 import { rosterDayOptions } from "@/lib/roster-days";
+import { gapsLabel, moveToWeek } from "@/lib/event-gaps";
 import { staffNameOfShift } from "@/lib/staff-ticks";
 import { normalizeStaffName } from "@/lib/staff-name";
 import { matchMember, shiftKey, type RosterMember, type RosterWarning } from "@/lib/workplace-roster";
 import type { ParsedEvent } from "@/lib/ilmu";
 import { BossShell } from "@/components/BossShell";
+import { WeekQuestion } from "@/components/WeekQuestion";
 import { ScheduleReader } from "@/components/ScheduleReader";
 import {
   Alert,
@@ -51,6 +53,8 @@ interface Row {
   location: string;
   /** Where it sits in the list. Updated when editing ends, so a shift doesn't jump while the boss is typing. */
   slot: string;
+  /** The roster said "Mon" without a date, so this day moves with the week the boss picks. */
+  weekdayOnly?: boolean;
 }
 
 type View = "week" | "upload" | "edit" | "done";
@@ -87,6 +91,14 @@ function byDay<T>(shifts: T[], slot: (s: T) => string): [string, T[]][] {
   return [...days.entries()];
 }
 
+/** The dates written on the roster, or the whole week when it only has weekdays. */
+function rangeOf(rows: Row[], monday: string): { start: string; end: string } {
+  const dates = rows.filter((r) => r.date && !r.weekdayOnly).map((r) => r.date);
+  if (dates.length === 0 || rows.some((r) => r.weekdayOnly)) dates.push(monday, addDaysIso(monday, 6));
+  dates.sort();
+  return { start: dates[0], end: dates[dates.length - 1] };
+}
+
 export default function BossRosterPage() {
   const router = useRouter();
   const [view, setView] = useState<View>("week");
@@ -101,6 +113,8 @@ export default function BossRosterPage() {
   const [range, setRange] = useState({ start: "", end: "" });
   // Roster name -> member the boss picked ("" = nobody). Exact matches need no entry.
   const [links, setLinks] = useState<Record<string, string>>({});
+  // For a roster without dates: the Monday the boss picked, "" = not picked yet. null = the roster has dates.
+  const [rosterWeek, setRosterWeek] = useState<string | null>(null);
   const [openRow, setOpenRow] = useState<number | null>(null);
   // null = not checked since the last change
   const [warnings, setWarnings] = useState<RosterWarning[] | null>(null);
@@ -158,6 +172,7 @@ export default function BossRosterPage() {
     setRows(newRows);
     setRange({ start, end });
     setLinks(newLinks);
+    setRosterWeek(null);
     setOpenRow(null);
     setWarnings(null);
     setError(null);
@@ -170,20 +185,35 @@ export default function BossRosterPage() {
       setError("We couldn't find any work shifts in this. Try a clearer photo, or add the shifts by hand.");
       return;
     }
-    const dates = shifts.map((s) => s.date).sort();
-    openEditor(
-      shifts.map((s) => ({
+    // Days without dates are put in this week until the boss says which week it is.
+    const thisWeek = mytWeekStartIso();
+    const newRows = shifts.map((s) => {
+      const date = s.weekday_only ? moveToWeek(s.date, thisWeek) : s.date;
+      return {
         id: nextRowId++,
         staff_name: staffNameOfShift(s.title) ?? "",
-        date: s.date,
+        date,
         start_time: s.start_time,
         end_time: s.end_time,
         location: s.location ?? "",
-        slot: slotOf(s),
-      })),
-      dates[0],
-      dates[dates.length - 1],
-    );
+        slot: slotOf({ ...s, date }),
+        weekdayOnly: s.weekday_only === true,
+      };
+    });
+    const { start, end } = rangeOf(newRows, thisWeek);
+    openEditor(newRows, start, end);
+    if (newRows.some((r) => r.weekdayOnly) || newRows.every((r) => !r.date)) setRosterWeek("");
+  }
+
+  function pickWeek(monday: string) {
+    const moved = rows.map((r) => {
+      const date = r.weekdayOnly ? moveToWeek(r.date, monday) : r.date;
+      return { ...r, date, slot: slotOf({ ...r, date }) };
+    });
+    setRosterWeek(monday);
+    setRows(moved);
+    setRange(rangeOf(moved, monday));
+    changed();
   }
 
   function editWeek() {
@@ -220,7 +250,7 @@ export default function BossRosterPage() {
     setOpenRow(id);
   }
 
-  function update(id: number, field: keyof Omit<Row, "id" | "slot">, value: string) {
+  function update(id: number, field: keyof Omit<Row, "id" | "slot" | "weekdayOnly">, value: string) {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
     changed();
   }
@@ -239,6 +269,10 @@ export default function BossRosterPage() {
 
   async function submit() {
     if (!workplace || busy) return;
+    if (rosterWeek === "") {
+      setError("Choose which week this roster is for, at the top of the page.");
+      return;
+    }
     const incomplete = rows.find((r) => !r.staff_name.trim() || !r.date || !r.start_time || !r.end_time);
     if (incomplete) {
       toggleRow(incomplete.id);
@@ -259,7 +293,7 @@ export default function BossRosterPage() {
       workplace_id: workplace.id,
       start: range.start,
       end: range.end,
-      shifts: rows.map(withMember).map(({ id: _id, slot: _slot, ...s }) => s),
+      shifts: rows.map(withMember).map(({ id: _id, slot: _slot, weekdayOnly: _weekdayOnly, ...s }) => s),
     };
     try {
       if (warnings === null) {
@@ -368,10 +402,21 @@ export default function BossRosterPage() {
   }
 
   if (view === "edit") {
+    // A shift being edited isn't nagged about.
+    const needs = (r: Row) => (openRow === r.id ? null : gapsLabel(r) ?? (r.staff_name.trim() ? null : "Needs a name"));
+    const toFix = rows.filter((r) => needs(r)).length;
     const warningsFor = (r: Row) => (warnings ?? []).filter((w) => w.shift === shiftKey(withMember(r)));
     return (
       <BossShell>
         <PageHeader title={<>Check the <em>roster</em></>} subtitle="Tap a shift to change it. Nothing is shared until you publish." />
+
+        {rosterWeek !== null && <WeekQuestion value={rosterWeek} onPick={pickWeek} />}
+
+        {toFix > 0 && (
+          <Alert tone="warning" title={`${toFix} shift${toFix === 1 ? " needs" : "s need"} more details`}>
+            The roster didn&apos;t say, so they&apos;re left blank. Tap Edit to fill them in.
+          </Alert>
+        )}
 
         <Card title="Roster dates">
           <div className={styles.editGrid}>
@@ -448,14 +493,18 @@ export default function BossRosterPage() {
         )}
 
         {byDay(rows, (r) => r.slot).map(([date, dayRows]) => (
-          <Card key={date || "none"} title={date ? formatMyDate(date) : "No date"} tight>
+          <Card key={date || "none"} title={date ? formatMyDate(date) : "No day yet"} tight>
             {dayRows.map((r) => (
               <div key={r.id} style={{ padding: "10px 0", borderBottom: "1px solid var(--border)" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <strong>{r.staff_name.trim() || "No name"}</strong>
                     <div className={ui.muted} style={{ fontSize: "0.85rem" }}>
-                      {r.start_time && r.end_time ? formatRange(r.start_time, r.end_time) : "No time yet"}
+                      {r.start_time && r.end_time
+                        ? formatRange(r.start_time, r.end_time)
+                        : r.start_time || r.end_time
+                          ? `${r.start_time ? formatTime12h(r.start_time) : "?"}–${r.end_time ? formatTime12h(r.end_time) : "?"}`
+                          : "No time yet"}
                       {r.location && ` · ${r.location}`}
                     </div>
                   </div>
@@ -477,6 +526,7 @@ export default function BossRosterPage() {
                     }}
                   />
                 </div>
+                {needs(r) && <Alert tone="warning">{needs(r)}</Alert>}
                 {warningsFor(r).map((w) => (
                   <Alert key={w.key} tone="warning">
                     {w.text}

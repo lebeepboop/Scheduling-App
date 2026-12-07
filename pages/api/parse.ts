@@ -42,8 +42,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         /^\d{2}:\d{2}$/.test(e.start_time ?? "") &&
         /^\d{2}:\d{2}$/.test(e.end_time ?? ""),
     );
-    if (valid.length === 0) {
-      return res.status(400).json({ error: "Events failed validation (bad date/time format)" });
+    // All or nothing: never drop an event without telling the student.
+    if (valid.length !== confirmedEvents.length) {
+      return res.status(400).json({ error: "Every event needs a title, a date and times. Fill in what's missing, or untick it." });
     }
     // Optional coworkers' shifts from a multi-staff roster (cover suggestions).
     // Validated one by one — bad rows are skipped and never block the

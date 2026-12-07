@@ -113,9 +113,13 @@ export interface ParsedEvent {
   kind: "class" | "shift";
   title: string;
   location?: string;
+  // "" = the source didn't say. The person fills it in before saving.
   date: string;
   start_time: string;
   end_time: string;
+  // The source gave a weekday but no date ("Mon"), so the week is not known.
+  // date is then the nearest upcoming one (set in parse-reply.ts, not by ILMU).
+  weekday_only?: boolean;
   // True ONLY for classes in a regular weekly timetable that gives weekdays
   // without specific dates ("Mon 8-10"). False for shifts, one-off or
   // replacement classes, and anything with a specific date. Missing or
@@ -133,8 +137,17 @@ Extract every scheduled event from the user's input. Input may be a university t
 or a work roster (shifts), as text, PDF, or a screenshot.
 
 OUTPUT FORMAT — respond with EXACTLY this JSON object, nothing else:
-{"events":[{"kind":"class","title":"TXL2063 Data Structures","location":"BK5 BLOCK C","date":"2026-12-14","start_time":"08:00","end_time":"10:00","repeats_weekly":true},{"kind":"shift","title":"CARMEN — Shift 6:30PM-11PM","location":"Mid Valley","date":"2026-12-15","start_time":"18:30","end_time":"23:00","repeats_weekly":false}]}
+{"events":[{"kind":"class","title":"TXL2063 Data Structures","location":"BK5 BLOCK C","date":null,"weekday":"Monday","start_time":"08:00","end_time":"10:00","repeats_weekly":true},{"kind":"shift","title":"CARMEN — Shift 6:30PM-11PM","location":"Mid Valley","date":"2026-12-15","start_time":"18:30","end_time":"23:00","repeats_weekly":false},{"kind":"shift","title":"BEN — Shift","date":null,"weekday":"Wednesday","start_time":"18:00","end_time":null}]}
 If there is no schedule in the input at all, respond with exactly: {"events":[]}
+
+NEVER GUESS. A wrong time is worse than a missing one, and the user fills in what is missing:
+- If an entry has no start time or no end time written for it, use null for that field.
+  "AINA 6pm" is start_time "18:00", end_time null. Never work out an end time from a usual shift
+  or class length, and never copy a time or day from another person or row.
+- A name listed under a day with no time is still a shift: return it with start_time null and end_time null.
+- If neither a date nor a weekday is given for an entry, date and weekday are both null. Do not use today's date.
+- Still return every entry that has something missing. Never leave it out.
+- Do not put a time in the title unless it is written in the input.
 
 Rules:
 - kind: "class" for timetable entries, "shift" for work roster entries.
@@ -153,8 +166,12 @@ Rules:
   Skip cells that are "-", "OFF", or empty. Keep special notes in the title when present
   (e.g. "Event 6PM", "Full day") and put outlet/place names in location if identifiable.
 - Skip cancelled or holiday entries.
-- If a date is ambiguous (e.g. timetable says only "Mon" with no week), still return the nearest
-  upcoming date matching that weekday.
+- WEEKDAY WITHOUT A DATE: if an entry has only a weekday ("Mon", "ISN") and nothing in the input says which
+  week it is, set date to null and weekday to the English day name. Never work out a date for it yourself.
+  If the input does give dates (e.g. a heading "14-20 Dec", or "17 Dec", "esok"), set date and leave weekday out.
+- Malay days: ISN/Isnin = Monday, SEL/Selasa = Tuesday, RAB/Rabu = Wednesday, KHA/Khamis = Thursday,
+  JUM/Jumaat = Friday, SAB/Sabtu = Saturday, AHD/Ahad = Sunday.
+- A weekday is never a staff name. If a shift has no staff name, the title is just "Shift".
 - Return {"events":[]} only if the input truly contains no schedule at all.`;
 
 export interface UploadFile {

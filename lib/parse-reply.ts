@@ -1,9 +1,12 @@
 import { z } from "zod";
 import type { ParsedEvent } from "./ilmu";
+import { addDaysIso, mytTodayIso } from "./dates";
 
 // Handling of ILMU's reply, kept pure and unit-tested. ILMU's JSON shape
 // varies between runs, so every reasonable layout is accepted and every row
-// is validated with Zod — bad rows are skipped, good ones kept.
+// is validated with Zod. A row needs a kind and a title. A missing or
+// unreadable day or time becomes "" so the person can fill it in: a shift is
+// never dropped just because the photo left something out.
 
 /* ------------------------------------------------------------------ */
 /* Errors (mapped to friendly messages in pages/api/parse.ts)          */
@@ -58,6 +61,14 @@ const timeSchema = z
     return h >= 0 && h <= 23 && m >= 0 && m <= 59;
   }, "time must be a real time");
 
+const dateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD")
+  .refine((d) => {
+    const t = new Date(`${d}T00:00:00Z`);
+    return !isNaN(t.getTime()) && t.toISOString().startsWith(d);
+  }, "date must be a real date");
+
 const eventRowSchema = z.object({
   kind: z
     .string()
@@ -69,25 +80,42 @@ const eventRowSchema = z.object({
     .optional()
     .nullable()
     .transform((v) => (typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined)),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
-  start_time: timeSchema,
-  end_time: timeSchema,
+  date: dateSchema.catch(""),
+  weekday: z.unknown().optional(),
+  start_time: timeSchema.catch(""),
+  end_time: timeSchema.catch(""),
   repeats_weekly: z
     .unknown()
     .optional()
     .transform((v) => v === true),
 });
 
+// "Mon", "monday", "ISN", "Isnin"… by first three letters, 0 = Sunday.
+const WEEKDAYS: Record<string, number> = {
+  sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6,
+  ahd: 0, aha: 0, isn: 1, sel: 2, rab: 3, kha: 4, jum: 5, sab: 6,
+};
+
+/** The nearest upcoming date (today counts) on this weekday, or "". */
+export function nextDateOn(weekday: unknown, today = mytTodayIso()): string {
+  const day = typeof weekday === "string" ? WEEKDAYS[weekday.trim().slice(0, 3).toLowerCase()] : undefined;
+  if (day === undefined) return "";
+  return addDaysIso(today, (day - new Date(`${today}T00:00:00Z`).getUTCDay() + 7) % 7);
+}
+
 /** Validate one row with Zod; null when the row is bad. */
 export function normalizeEventRow(row: unknown): ParsedEvent | null {
   const parsed = eventRowSchema.safeParse(row);
   if (!parsed.success) return null;
   const e = parsed.data;
+  // Our code works out the date for a bare weekday: ILMU gets it wrong at times.
+  const fromWeekday = e.date ? "" : nextDateOn(e.weekday);
   return {
     kind: e.kind,
     title: e.title,
     ...(e.location ? { location: e.location } : {}),
-    date: e.date,
+    date: e.date || fromWeekday,
+    ...(fromWeekday ? { weekday_only: true } : {}),
     start_time: e.start_time,
     end_time: e.end_time,
     ...(e.repeats_weekly ? { repeats_weekly: true } : {}),
@@ -136,24 +164,24 @@ function parseRosterSide(
   return { time: String(hh).padStart(2, "0") + ":" + mm, hasAmpm, ampm };
 }
 
-export function flattenDayGroups(days: unknown[]): ParsedEvent[] {
-  const out: ParsedEvent[] = [];
+const NOT_WORKING = /^\W*(OFF( DAY)?|REST( DAY)?|RD|AL|MC|LEAVE|CUTI|N\/A|NIL|X)?\W*$/;
+
+export function flattenDayGroups(days: unknown[]): (ParsedEvent & { weekday?: unknown })[] {
+  const out: (ParsedEvent & { weekday?: unknown })[] = [];
   for (const day of days as any[]) {
     const date = day?.date;
-    if (!date || !Array.isArray(day.shifts)) continue;
+    if (!Array.isArray(day?.shifts)) continue;
     for (const s of day.shifts) {
       if (!s?.staff || !s?.time) continue; // null time = OFF cell
       const t = String(s.time).toUpperCase().replace(/\s+/g, " ");
+      if (NOT_WORKING.test(t)) continue;
       const parts = t.split(/\s*[-–]\s*/);
-      if (parts.length !== 2) continue;
       // Parse each side; if one side lacks AM/PM, inherit from the other.
       let start = parseRosterSide(parts[0], false, undefined);
-      if (!start) continue;
-      let end = parseRosterSide(parts[1], start.hasAmpm, start.ampm);
-      if (!end) continue;
+      const end = parts.length === 2 ? parseRosterSide(parts[1], start?.hasAmpm ?? false, start?.ampm) : null;
       // Start inherited the range's am/pm only when that keeps the range
       // going forwards ("6-11PM" = 18:00, but "11-7PM" stays 11:00).
-      if (!start.hasAmpm && end.hasAmpm) {
+      if (start && end && !start.hasAmpm && end.hasAmpm) {
         const inherited = parseRosterSide(parts[0], true, end.ampm);
         if (inherited && inherited.time < end.time) start = inherited;
       }
@@ -163,9 +191,11 @@ export function flattenDayGroups(days: unknown[]): ParsedEvent[] {
         kind: "shift",
         title: `${staff} — Shift${notes}`,
         ...(s.location ? { location: String(s.location) } : {}),
-        date: String(date),
-        start_time: start.time,
-        end_time: end.time,
+        date: date ? String(date) : "",
+        ...(day.weekday ? { weekday: day.weekday } : {}),
+        // Not readable = blank, for the person to fill in.
+        start_time: start?.time ?? "",
+        end_time: end?.time ?? "",
       });
     }
   }

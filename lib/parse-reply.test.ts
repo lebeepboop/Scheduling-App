@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   flattenDayGroups,
   parseIlmuReply,
+  nextDateOn,
   normalizeEventRow,
   parseReplyWithRetry,
   IlmuEmptyError,
@@ -96,7 +97,7 @@ const tests: [string, () => void][] = [
     assert.equal(parseIlmuReply("just a string").status, "unknown");
     assert.equal(parseIlmuReply(null).status, "unknown");
   }],
-  ["mixed good and bad rows: good ones survive", () => {
+  ["unreadable days and times become blank; rows with no kind are dropped", () => {
     const r = parseIlmuReply([
       GOOD,
       { kind: "class", title: "Broken", date: "12/12", start_time: "8:00", end_time: "10:00" },
@@ -104,8 +105,42 @@ const tests: [string, () => void][] = [
       { title: "No kind", date: "2026-12-15", start_time: "08:00", end_time: "09:00" },
     ]);
     assert.equal(r.status, "ok");
-    assert.equal(r.events.length, 1);
+    assert.deepEqual(r.events.map((e) => [e.date, e.start_time, e.end_time]), [
+      ["2026-12-14", "08:00", "10:00"],
+      ["", "08:00", "10:00"],
+      ["2026-12-15", "18:00", ""],
+    ]);
     assert.equal(r.rowCount, 4);
+  }],
+  ["missing day and times are kept as blanks, not dropped", () => {
+    const r = parseIlmuReply({ events: [{ kind: "shift", title: "AINA — Shift", date: null, start_time: null }] });
+    assert.equal(r.status, "ok");
+    assert.deepEqual(r.events, [{ kind: "shift", title: "AINA — Shift", date: "", start_time: "", end_time: "" }]);
+    assert.equal(normalizeEventRow({ ...SHIFT, date: "2026-02-31" })?.date, "");
+  }],
+  ["a weekday without a date becomes the next such day, in English or Malay", () => {
+    const monday = "2026-12-07";
+    assert.equal(nextDateOn("Monday", monday), "2026-12-07");
+    assert.equal(nextDateOn("ISN", monday), "2026-12-07");
+    assert.equal(nextDateOn("Selasa", monday), "2026-12-08");
+    assert.equal(nextDateOn("sun", monday), "2026-12-13");
+    assert.equal(nextDateOn("Tuesday", "2026-12-30"), "2027-01-05");
+    assert.equal(nextDateOn("someday", monday), "");
+    assert.equal(nextDateOn(null, monday), "");
+    const r = normalizeEventRow({ ...SHIFT, date: null, weekday: "Wed" });
+    assert.equal(r?.weekday_only, true);
+    assert.equal(new Date(`${r?.date}T00:00:00Z`).getUTCDay(), 3);
+  }],
+  ["a real date wins over a weekday", () => {
+    const r = normalizeEventRow({ ...SHIFT, weekday: "Wed" });
+    assert.equal(r?.date, SHIFT.date);
+    assert.equal(r?.weekday_only, undefined);
+  }],
+  ["day groups: a lone start time is kept, OFF and - are skipped", () => {
+    const out = flattenDayGroups([
+      { date: "2026-12-15", shifts: ["6PM", "OFF", "-", "MC", "Full day"].map((time) => ({ staff: "AINA", time })) },
+    ]);
+    assert.deepEqual(out.map((e) => [e.start_time, e.end_time]), [["18:00", ""], ["", ""]]);
   }],
   ["time formats: 9:00, 09:00:00, and a null location", () => {
     const r = parseIlmuReply([
@@ -166,9 +201,9 @@ const tests: [string, () => void][] = [
     assert.equal(out[0].start_time, "11:00");
     assert.equal(out[0].end_time, "19:00");
   }],
-  ["1175AM is rejected (impossible minutes)", () => {
+  ["1175AM is left blank (impossible minutes)", () => {
     const out = flattenDayGroups([{ date: "2026-12-15", shifts: [{ staff: "AINA", time: "1175AM - 730PM" }] }]);
-    assert.equal(out.length, 0);
+    assert.deepEqual([out[0].start_time, out[0].end_time], ["", "19:30"]);
   }],
 ];
 
@@ -225,7 +260,7 @@ const retryTests: [string, () => Promise<void>][] = [
       () =>
         parseReplyWithRetry(async () => {
           calls++;
-          return [{ kind: "class", title: "Broken", date: "12/12", start_time: "08:00", end_time: "09:00" }];
+          return [{ title: "No kind", date: "2026-12-14", start_time: "08:00", end_time: "09:00" }];
         }),
       IlmuUnusableError,
     );

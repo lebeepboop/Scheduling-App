@@ -20,7 +20,7 @@ export function EventItem({
 }: {
   kind: "class" | "shift";
   title: string;
-  /** HH:MM, 24h */
+  /** HH:MM, 24h. "" = not known yet */
   start: string;
   end: string;
   location?: string | null;
@@ -34,8 +34,8 @@ export function EventItem({
   return (
     <div className={s.eventItem}>
       <div className={s.eventTime}>
-        <span>{formatTime12h(start)}</span>
-        <span className={s.eventTimeEnd}>{formatTime12h(end)}</span>
+        <span>{start ? formatTime12h(start) : "?"}</span>
+        <span className={s.eventTimeEnd}>{end ? formatTime12h(end) : "?"}</span>
       </div>
       <span className={`${s.eventBar} ${bar}`} aria-hidden />
       <div className={s.eventMain}>
