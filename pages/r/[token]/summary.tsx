@@ -12,6 +12,7 @@ import {
   ui,
 } from "@/components/ui";
 import { formatMyDate, mytCurrentMonth, MONTH_RE } from "@/lib/boss-side";
+import { PublicBrand } from "@/components/PublicBrand";
 import styles from "../boss.module.css";
 
 // Roster summary — public, no login. Reached via the link on the approval
@@ -91,6 +92,7 @@ export default function RosterSummaryPage() {
 
   return (
     <AppShell nav={false}>
+      <PublicBrand />
       <PageHeader
         title={<>Approved <em>off days</em></>}
         subtitle="Your team's time off for this month"

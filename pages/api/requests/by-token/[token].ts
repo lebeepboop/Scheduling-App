@@ -3,7 +3,8 @@ import { supabaseServer } from "@/lib/supabase-server";
 import { bossDecisionSchema } from "@/lib/request-schema";
 import { tokenExpired } from "@/lib/requests";
 import { mytTodayIso } from "@/lib/dates";
-import { nameOfAuthUser } from "@/lib/boss-side";
+import { nameOfAuthUser, applyDecision } from "@/lib/boss-side";
+import { canDecideRequest } from "@/lib/workplace-rules";
 import { coverValidForRequest, pickLinkedRequestStatus } from "@/lib/cover";
 
 // Public boss endpoints — the ONLY place allowed to use supabaseServer()
@@ -110,8 +111,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(200).json({ request: { ...safeRequest, studentName }, othersOff: others, cover });
   }
 
-  // POST: the boss's decision. Only while pending.
-  if (request.status !== "pending") {
+  // POST: the boss's decision. Shared logic with /api/boss/decision — only
+  // while pending, and a lost race is an idempotent 409.
+  if (!canDecideRequest(request.status)) {
     return res.status(409).json({ error: "This request has already been answered" });
   }
 
@@ -120,20 +122,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid decision" });
   }
 
-  const { data: updated, error: updateError } = await db
-    .from("requests")
-    .update({
-      status: parsed.data.decision,
-      boss_note: parsed.data.note ?? null,
-      responded_at: new Date().toISOString(),
-    })
-    .eq("id", request.id)
-    .eq("status", "pending") // guard against double responses racing
-    .select("id, status, boss_note, responded_at")
-    .maybeSingle();
-  // maybeSingle: 0 updated rows (another response won the race) is NOT an
-  // error — report it as an idempotent 409, not a 500.
-  if (updateError) return res.status(500).json({ error: updateError.message });
+  let updated;
+  try {
+    updated = await applyDecision(db, request.id, parsed.data.decision, parsed.data.note);
+  } catch (e: any) {
+    return res.status(500).json({ error: e.message });
+  }
+  // No row updated: another response won the race — idempotent 409, not 500.
   if (!updated) return res.status(409).json({ error: "This request has already been answered" });
 
   return res.status(200).json({ request: updated });

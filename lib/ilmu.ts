@@ -1,5 +1,14 @@
 import type { Event } from "./types";
 import { mytTodayIso } from "./dates";
+import {
+  flattenDayGroups,
+  parseReplyWithRetry,
+  IlmuUnavailableError,
+  IlmuTooLongError,
+  IlmuEmptyError,
+  IlmuUnusableError,
+  ReplyNotJsonError,
+} from "./parse-reply";
 
 // Shared ILMU helper — set up on Day 1 so Module 3 (draft messages) can reuse it.
 // Any module that needs the LLM goes through askIlmu() instead of calling the API directly.
@@ -18,11 +27,13 @@ interface IlmuBlock {
   };
 }
 
-export async function askIlmu(
+// Ask ILMU for a reply, also exposing the API's stop_reason (the caller
+// decides what a truncated reply means).
+export async function askIlmuWithMeta(
   systemPrompt: string,
   blocks: IlmuBlock[],
-  { maxTokens = 4000 }: { maxTokens?: number } = {},
-): Promise<string> {
+  opts?: { maxTokens?: number },
+): Promise<{ text: string; stopReason: string | null }> {
   const apiKey = process.env.ILMU_API_KEY ?? process.env.ANTHROPIC_API_KEY;
   // Dedicated name — do NOT use ILMU_BASE_URL, the ILMU CLI sets that var globally
   // (https://ilmu.invalid) and it would override .env.local.
@@ -30,7 +41,7 @@ export async function askIlmu(
     process.env.ILMU_API_BASE_URL ??
     "https://api.ilmu.ai/anthropic"
   ).replace(/\/$/, "");
-  if (!apiKey) throw new Error("ILMU_API_KEY is not set in .env.local");
+  if (!apiKey) throw new IlmuUnavailableError("ILMU_API_KEY is not set in .env.local");
 
   const res = await fetch(`${baseUrl}/v1/messages`, {
     method: "POST",
@@ -41,7 +52,7 @@ export async function askIlmu(
     },
     body: JSON.stringify({
       model: MODEL,
-      max_tokens: maxTokens,
+      max_tokens: opts?.maxTokens ?? 4000,
       system: systemPrompt,
       messages: [{ role: "user", content: blocks }],
     }),
@@ -49,7 +60,7 @@ export async function askIlmu(
 
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`ILMU request failed (${res.status}): ${body.slice(0, 500)}`);
+    throw new IlmuUnavailableError(`ILMU request failed (${res.status}): ${body.slice(0, 500)}`);
   }
 
   const data = await res.json();
@@ -57,12 +68,21 @@ export async function askIlmu(
     ?.filter((b: { type: string }) => b.type === "text")
     .map((b: { text: string }) => b.text)
     .join("");
-  if (!text) throw new Error("ILMU returned no text content");
-  return text;
+  if (!text) throw new IlmuUnavailableError("ILMU returned no text content");
+  return { text, stopReason: typeof data.stop_reason === "string" ? data.stop_reason : null };
+}
+
+export async function askIlmu(
+  systemPrompt: string,
+  blocks: IlmuBlock[],
+  { maxTokens = 4000 }: { maxTokens?: number } = {},
+): Promise<string> {
+  return (await askIlmuWithMeta(systemPrompt, blocks, { maxTokens })).text;
 }
 
 // Ask ILMU for JSON and parse it. LLMs occasionally wrap JSON in ```json fences
-// or add prose, so strip those before parsing.
+// or add prose, so strip those before parsing. Not-valid-JSON is signalled
+// with ReplyNotJsonError so the caller can retry.
 export async function askIlmuJson<T>(
   systemPrompt: string,
   blocks: IlmuBlock[],
@@ -73,11 +93,20 @@ export async function askIlmuJson<T>(
     blocks,
     opts,
   );
+  return parseJsonReply<T>(text);
+}
+
+// Strip ```json fences / prose, then parse. Throws ReplyNotJsonError.
+export function parseJsonReply<T>(text: string): T {
   const cleaned = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   const start = cleaned.search(/[[{]/);
-  if (start === -1) throw new Error(`ILMU returned non-JSON output: ${cleaned.slice(0, 200)}`);
+  if (start === -1) throw new ReplyNotJsonError(cleaned.slice(0, 200));
   const end = Math.max(cleaned.lastIndexOf("]"), cleaned.lastIndexOf("}"));
-  return JSON.parse(cleaned.slice(start, end + 1)) as T;
+  try {
+    return JSON.parse(cleaned.slice(start, end + 1)) as T;
+  } catch {
+    throw new ReplyNotJsonError(cleaned.slice(start, start + 200));
+  }
 }
 
 export interface ParsedEvent {
@@ -96,46 +125,16 @@ export interface ParsedEvent {
 
 // Flatten the day-grouped roster shape:
 // [{ date, shifts: [{ staff, time: "1130AM - 730PM", note?, location? }] }]
-function flattenDayGroups(days: any[]): ParsedEvent[] {
-  const out: ParsedEvent[] = [];
-  for (const day of days) {
-    const date = day?.date;
-    if (!date || !Array.isArray(day.shifts)) continue;
-    for (const s of day.shifts) {
-      if (!s?.staff || !s?.time) continue; // null time = OFF cell
-      const t = String(s.time).toUpperCase().replace(/\s+/g, " ");
-      const range = t.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?\s*[-–]\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?/);
-      if (!range) continue;
-      const to24 = (h: string, min: string | undefined, ampm?: string): string => {
-        let hh = parseInt(h, 10);
-        const mm = min ? String(parseInt(min, 10)).padStart(2, "0") : "00";
-        let ap = ampm?.toUpperCase();
-        // Roster shorthand "1130AM - 730PM": the range's AM/PM applies to both ends contextually.
-        if (!ap) ap = hh >= 8 ? "AM" : "PM"; // 11 => 11AM; 6 => 6PM (work hours)
-        if (ap === "PM" && hh < 12) hh += 12;
-        if (ap === "AM" && hh === 12) hh = 0;
-        return String(hh).padStart(2, "0") + ":" + mm;
-      };
-      const start = to24(range[1], range[2], range[3]);
-      const end = to24(range[4], range[5], range[6]);
-      const staff = String(s.staff).toUpperCase();
-      const notes = s.note ? ` (${s.note})` : "";
-      out.push({
-        kind: "shift",
-        title: `${staff} — Shift${notes}`,
-        location: s.location ?? undefined,
-        date,
-        start_time: start,
-        end_time: end,
-      });
-    }
-  }
-  return out;
-}
+// Moved to lib/parse-reply.ts (parseReplyWithRetry's tests use it there);
+// re-exported below for compatibility.
 
 const PARSE_SYSTEM = `You are ILMU, a scheduling assistant for Malaysian working students.
 Extract every scheduled event from the user's input. Input may be a university timetable (classes)
 or a work roster (shifts), as text, PDF, or a screenshot.
+
+OUTPUT FORMAT — respond with EXACTLY this JSON object, nothing else:
+{"events":[{"kind":"class","title":"TXL2063 Data Structures","location":"BK5 BLOCK C","date":"2026-12-14","start_time":"08:00","end_time":"10:00","repeats_weekly":true},{"kind":"shift","title":"CARMEN — Shift 6:30PM-11PM","location":"Mid Valley","date":"2026-12-15","start_time":"18:30","end_time":"23:00","repeats_weekly":false}]}
+If there is no schedule in the input at all, respond with exactly: {"events":[]}
 
 Rules:
 - kind: "class" for timetable entries, "shift" for work roster entries.
@@ -156,7 +155,7 @@ Rules:
 - Skip cancelled or holiday entries.
 - If a date is ambiguous (e.g. timetable says only "Mon" with no week), still return the nearest
   upcoming date matching that weekday.
-- Return [] only if the input truly contains no schedule at all.`;
+- Return {"events":[]} only if the input truly contains no schedule at all.`;
 
 export interface UploadFile {
   base64: string;
@@ -184,49 +183,51 @@ export function parseScheduleBlocks(
   return blocks;
 }
 
+// Run one parse ask through the reply handler with one retry. Network/API
+// failures inside ask are wrapped as IlmuUnavailableError.
+async function askReplyOnce(blocks: IlmuBlock[]): Promise<unknown> {
+  try {
+    const { text, stopReason } = await askIlmuWithMeta(PARSE_SYSTEM, blocks, {
+      maxTokens: 8000,
+    });
+    // A truncated reply cannot be fixed by retrying with the same input.
+    if (stopReason === "max_tokens") throw new IlmuTooLongError();
+    return parseJsonReply<unknown>(text);
+  } catch (e) {
+    if (
+      e instanceof IlmuTooLongError ||
+      e instanceof ReplyNotJsonError
+    ) {
+      throw e;
+    }
+    throw new IlmuUnavailableError(e instanceof Error ? e.message : String(e));
+  }
+}
+
 export async function parseSchedule(
   blocks: IlmuBlock[],
 ): Promise<ParsedEvent[]> {
-  const parsed = await askIlmuJson<unknown>(
-    PARSE_SYSTEM,
-    blocks,
-    { maxTokens: 8000 },
-  );
-  // Models vary in output shape between runs. Accept the flat event array, and also
-  // normalize two common nested shapes:
-  //   {"events": [...]} / {"schedule": [...]}
-  //   [{"date": "...", "shifts": [{"staff": "CARMEN", "time": "6PM-11PM", ...}]}]
-  let events: ParsedEvent[] = [];
-  if (Array.isArray(parsed)) {
-    events = parsed as ParsedEvent[];
-  } else if (Array.isArray((parsed as any)?.events)) {
-    events = (parsed as any).events;
-  } else if (Array.isArray((parsed as any)?.schedule)) {
-    events = (parsed as any).schedule;
-  } else if (Array.isArray(parsed) === false && typeof parsed === "object") {
-    // day-grouped shape: flatten each date's shifts into events
-    const days = (parsed as any).days ?? (parsed as any).roster ?? (parsed as any).schedule_days;
-    if (Array.isArray(days)) events = flattenDayGroups(days);
+  try {
+    return await parseReplyWithRetry(() => askReplyOnce(blocks));
+  } catch (e) {
+    // IlmuEmptyError / IlmuUnusableError / IlmuTooLongError keep their
+    // friendly messages; anything else is an ILMU availability problem.
+    if (e instanceof IlmuEmptyError || e instanceof IlmuUnusableError || e instanceof IlmuTooLongError) {
+      throw e;
+    }
+    console.error("[ilmu] parse failed:", e instanceof Error ? e.message : e);
+    throw new IlmuUnavailableError();
   }
-  // Also handle the day-grouped shape returned AS an array of day objects
-  if (events.length === 0 && Array.isArray(parsed) && parsed.length && (parsed[0] as any)?.shifts) {
-    events = flattenDayGroups(parsed);
-  }
-  if (events.length === 0 && !Array.isArray(parsed)) {
-    const days = (parsed as any)?.days;
-    if (Array.isArray(days)) events = flattenDayGroups(days);
-  }
-  if (events.length === 0) throw new Error("ILMU returned a non-array result");
-  // Sanity-check each event so bad rows never reach the review page
-  const rows = events as ParsedEvent[];
-  return rows.filter(
-    (e: ParsedEvent) =>
-      /^\d{4}-\d{2}-\d{2}$/.test(e.date ?? "") &&
-      /^\d{2}:\d{2}$/.test(e.start_time ?? "") &&
-      /^\d{2}:\d{2}$/.test(e.end_time ?? "") &&
-      (e.kind === "class" || e.kind === "shift") &&
-      !!e.title,
-  );
 }
+
+export {
+  IlmuEmptyError,
+  IlmuUnusableError,
+  IlmuUnavailableError,
+  IlmuTooLongError,
+  parseIlmuReply,
+  parseReplyWithRetry,
+  flattenDayGroups,
+} from "./parse-reply";
 
 export type { Event };

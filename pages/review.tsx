@@ -135,7 +135,7 @@ export default function ReviewPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Save failed");
       sessionStorage.removeItem("pendingEvents");
-      router.push("/calendar");
+      router.push(data.skipped > 0 ? `/calendar?skipped=${data.skipped}` : "/calendar");
     } catch (e: any) {
       setError(e.message);
       setBusy(false);

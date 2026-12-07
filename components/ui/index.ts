@@ -1,4 +1,4 @@
-// ShiftKelas UI kit. Import everything from here:
+// BolehOff UI kit. Import everything from here:
 //   import { AppShell, PageHeader, Card, Button } from "@/components/ui";
 // See components/ui/README.md, or open /ui in the browser for a live gallery.
 
@@ -17,3 +17,4 @@ export { EventItem } from "./EventItem";
 import s from "./ui.module.css";
 /** Small layout helpers: <div className={ui.stack}> / {ui.row} / {ui.muted}. */
 export const ui = { stack: s.stack, row: s.row, muted: s.muted };
+

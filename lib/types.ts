@@ -13,4 +13,5 @@ export interface Event {
   end_time: string; // HH:MM (24h)
   raw_source?: string; // the original text/screenshot the AI read, for the review page
   created_at?: string;
+  workplace_shift_id?: string | null; // set = on the boss's published roster, so read-only
 }

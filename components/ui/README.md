@@ -1,4 +1,4 @@
-# ShiftKelas UI kit
+# BolehOff UI kit
 
 Shared components for every module. **Live gallery: run the app and open `/ui`.**
 
@@ -50,3 +50,4 @@ export default function MyPage() {
 | `KindTag`, `StatusPill`, `ClashTag` | Labels for class/shift and request status |
 | `EventItem` | One class/shift row (time, title, tags, location, trailing slot) |
 | `Alert`, `ErrorState`, `EmptyState`, `Loading`, `Skeleton` | Feedback states |
+

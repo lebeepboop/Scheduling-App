@@ -2,6 +2,9 @@
 // grouping for the monthly summary. Kept out of the API routes so it is
 // unit-testable like lib/requests.ts and lib/dates.ts.
 
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { bossDecisionSchema } from "./request-schema";
+
 export const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 // Generic display name when we can't resolve a student's name.
@@ -133,4 +136,35 @@ export function groupApprovedByDate(
   return Array.from(byDate.entries())
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([date, names]) => ({ date, names }));
+}
+
+// ------------------------------------------------------------------
+// Shared decision logic for BOTH boss routes (/r/<token> with service
+// role, and POST /api/boss/requests after the owner check): a decision is
+// possible only while pending, and a lost race (another response won)
+// returns no row, which callers report as an idempotent 409.
+// ------------------------------------------------------------------
+export async function applyDecision(
+  db: SupabaseClient,
+  requestId: string,
+  decision: "approved" | "rejected",
+  note?: string,
+): Promise<{ id: string; status: string; boss_note: string | null; responded_at: string } | null> {
+  const parsed = bossDecisionSchema.safeParse({ decision, note: note || undefined });
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message ?? "Invalid decision");
+  }
+  const { data, error } = await db
+    .from("requests")
+    .update({
+      status: parsed.data.decision,
+      boss_note: parsed.data.note ?? null,
+      responded_at: new Date().toISOString(),
+    })
+    .eq("id", requestId)
+    .eq("status", "pending")
+    .select("id,status,boss_note,responded_at")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ?? null;
 }

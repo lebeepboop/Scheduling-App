@@ -26,6 +26,8 @@ type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
   loading?: boolean;
   /** Render as a Next.js link instead of a <button>. */
   href?: string;
+  /** For external links (e.g. wa.me): open in a new tab, safely. */
+  external?: boolean;
 };
 
 export function Button({
@@ -36,6 +38,7 @@ export function Button({
   icon,
   loading,
   href,
+  external,
   className,
   disabled,
   type = "button",
@@ -50,6 +53,10 @@ export function Button({
     className ?? "",
   ].join(" ");
 
+  // Props that make sense on the <a> form too (onClick, aria-label, …).
+  // Button-only props like `type` never reach rest (already destructured).
+  const linkRest = rest as Record<string, unknown>;
+
   const content = (
     <>
       {loading ? <span className={s.spinner} aria-hidden /> : icon ? <Icon name={icon} size={18} /> : null}
@@ -57,9 +64,14 @@ export function Button({
     </>
   );
 
-  if (href && !disabled) {
+  if (href && !disabled && !loading) {
     return (
-      <Link href={href} className={cls}>
+      <Link
+        href={href}
+        className={cls}
+        {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+        {...linkRest}
+      >
         {content}
       </Link>
     );
@@ -80,17 +92,24 @@ type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">
   href?: string;
 };
 
-export function IconButton({ icon, label, plain, href, className, type = "button", ...rest }: IconButtonProps) {
+export function IconButton({ icon, label, plain, href, className, type = "button", onClick, ...rest }: IconButtonProps) {
   const cls = `${s.iconBtn} ${plain ? s.iconBtnPlain : ""} ${className ?? ""}`;
   if (href) {
     return (
-      <Link href={href} className={cls} aria-label={label} title={label}>
+      <Link
+        href={href}
+        className={cls}
+        aria-label={label}
+        title={label}
+        onClick={onClick as unknown as React.MouseEventHandler<HTMLAnchorElement>}
+        {...(rest as Record<string, unknown>)}
+      >
         <Icon name={icon} />
       </Link>
     );
   }
   return (
-    <button type={type} className={cls} aria-label={label} title={label} {...rest}>
+    <button type={type} className={cls} aria-label={label} title={label} onClick={onClick} {...rest}>
       <Icon name={icon} />
     </button>
   );

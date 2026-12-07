@@ -44,14 +44,20 @@ export const requestCreateSchema = z.object({
     .regex(/^[0-9a-f-]{36}$/i, "Valid cover id is required")
     .optional()
     .nullable(),
+  // Optional link to the student's workplace. When set, the server looks up
+  // membership itself and takes boss_name / boss_phone from the workplace
+  // row — the browser's values are ignored. Null/absent = ordinary request.
+  workplace_id: z
+    .string()
+    .regex(/^[0-9a-f-]{36}$/i, "Valid workplace id is required")
+    .optional()
+    .nullable(),
   request_date: requestDateSchema,
   reason: z.string().trim().min(1, "Reason is required").max(500),
-  boss_name: z.string().trim().min(1, "Boss name is required").max(100),
-  boss_phone: z
-    .string()
-    .trim()
-    .min(9, "Boss WhatsApp number is required")
-    .max(20, "Boss WhatsApp number looks too long"),
+  // Optional only when workplace_id is set (the server then fills them from
+  // the workplace row); without a workplace they are required.
+  boss_name: z.string().trim().max(100).optional(),
+  boss_phone: z.string().trim().max(20, "Boss WhatsApp number looks too long").optional(),
   message: z.string().trim().min(1, "Message is required").max(2000),
   language: z.enum(REQUEST_LANGUAGES).default("en"),
 });

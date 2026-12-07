@@ -7,6 +7,8 @@ import { eventInputSchema } from "@/lib/event-schema";
 import { isDismissed, dismiss } from "@/lib/dismissed";
 import type { ForgottenShift } from "@/lib/roster-check";
 import { ForgottenShifts, forgottenKey } from "@/components/ForgottenShifts";
+import { MessageReady } from "@/components/MessageReady";
+import { redirectAfterSignIn, calendarNextUrl } from "@/lib/safe-path";
 import {
   addDaysIso,
   formatRange,
@@ -46,6 +48,7 @@ export default function CalendarPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [authRole, setAuthRole] = useState<"student" | "boss">("student");
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [weekOffset, setWeekOffset] = useState(0);
@@ -61,6 +64,7 @@ export default function CalendarPage() {
   const [approvedOffIds, setApprovedOffIds] = useState<string[]>([]);
   const [remindingKey, setRemindingKey] = useState<string | null>(null);
   const [remindError, setRemindError] = useState<string | null>(null);
+  const [remindReady, setRemindReady] = useState<{ waUrl: string } | null>(null);
 
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ kind: "class", title: "", date: "", start_time: "", end_time: "", location: "" });
@@ -77,13 +81,14 @@ export default function CalendarPage() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  // Redirect back to ?next= after sign-in, but only to a local path.
+  // Redirect after sign-in: bosses go to /boss, students to the safe "next"
+  // or /calendar. Role comes from user_metadata; missing role = student.
   useEffect(() => {
     if (!session) return;
-    const next = router.query.next;
-    if (typeof next === "string" && next.startsWith("/") && !next.startsWith("//")) {
-      router.replace(next);
-    }
+    const role = (session.user.user_metadata ?? {}).role;
+    let target = redirectAfterSignIn(router.query.next);
+    if (role === "boss" && (target === "/calendar" || target === "/")) target = "/boss";
+    if (target !== "/calendar") router.replace(target);
   }, [session, router]);
 
   const weekStartIso = useMemo(
@@ -191,21 +196,30 @@ export default function CalendarPage() {
     }
     // "What does your boss call you?" — saved as display_name so messages
     // and coworker links use a real name instead of the email.
+    // The role is stored in metadata ONLY to decide which home page opens
+    // (existing users without a choice are students).
     let display_name: string | undefined;
+    let role: string | undefined;
     if (mode === "signup") {
       display_name = displayName.trim();
       if (!display_name || display_name.length > 40) {
         setAuthError("Enter your name (1 to 40 characters)");
         return;
       }
+      role = authRole === "boss" ? "boss" : "student";
     }
     setAuthSubmitting(true);
     const sb = supabaseBrowser();
+    // After confirming by email, land back on /calendar (honouring ?next=).
+    const emailRedirectTo =
+      typeof window !== "undefined"
+        ? `${window.location.origin}${calendarNextUrl(router.query.next)}`
+        : undefined;
     const { error } = mode === "signup"
       ? await sb.auth.signUp({
           email: trimmedEmail,
           password,
-          options: { data: { display_name } },
+          options: { data: { display_name, role }, emailRedirectTo },
         })
       : await sb.auth.signInWithPassword({ email: trimmedEmail, password });
     if (error) {
@@ -289,7 +303,8 @@ export default function CalendarPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Could not prepare the reminder");
-      window.location.href = data.wa_url;
+      // Show the "message ready" screen; WhatsApp opens in a new tab from there.
+      setRemindReady({ waUrl: data.wa_url });
     } catch (e: any) {
       setRemindError(e.message ?? "Could not prepare the reminder");
     } finally {
@@ -338,14 +353,26 @@ export default function CalendarPage() {
               onChange={(e) => setEmail(e.target.value)}
             />
             {signUp && (
-              <TextInput
-                label="What does your boss call you?"
-                placeholder="e.g. Nur Aina"
-                value={displayName}
-                maxLength={40}
-                required
-                onChange={(e) => setDisplayName(e.target.value)}
-              />
+              <>
+                <TextInput
+                  label={authRole === "boss" ? "Your name" : "What does your boss call you?"}
+                  placeholder="e.g. Nur Aina"
+                  value={displayName}
+                  maxLength={40}
+                  required
+                  onChange={(e) => setDisplayName(e.target.value)}
+                />
+                <p className={styles.meta} style={{ margin: "4px 0 4px" }}>I am signing up as</p>
+                <Segmented<string>
+                  label="Account type"
+                  value={authRole}
+                  onChange={(v) => setAuthRole(v === "boss" ? "boss" : "student")}
+                  options={[
+                    { value: "student", label: "I'm a student" },
+                    { value: "boss", label: "I'm a boss" },
+                  ]}
+                />
+              </>
             )}
             <TextInput
               label="Password"
@@ -422,12 +449,22 @@ export default function CalendarPage() {
       />
 
       {remindError && <Alert tone="error">{remindError}</Alert>}
-      <ForgottenShifts
-        items={forgotten}
-        onRemind={remindBoss}
-        onDismiss={notThisJob}
-        remindingId={remindingKey}
-      />
+      {remindReady && (
+        <MessageReady
+          title="Reminder ready"
+          intro="Open WhatsApp to remind your boss about the approved day off."
+          waUrl={remindReady.waUrl}
+          onBack={() => setRemindReady(null)}
+        />
+      )}
+      {!remindReady && (
+        <ForgottenShifts
+          items={forgotten}
+          onRemind={remindBoss}
+          onDismiss={notThisJob}
+          remindingId={remindingKey}
+        />
+      )}
 
       {clashes.map((c, i) => (
         <Alert
@@ -437,7 +474,8 @@ export default function CalendarPage() {
           action={
             c.shiftEvent.id &&
             c.classEvent.id && (
-              <div className={ui.row}>
+              // Stacked at full width: two long labels never fit a phone row.
+              <div className={ui.stack}>
                 <Button
                   size="sm"
                   variant="accent"
@@ -477,6 +515,12 @@ export default function CalendarPage() {
       </div>
 
       {deleteError && <Alert tone="error">{deleteError}</Alert>}
+      {Number(router.query.skipped) > 0 && (
+        <Alert tone="info">
+          We skipped {Number(router.query.skipped)} shift{Number(router.query.skipped) === 1 ? "" : "s"} already on your
+          calendar from your boss.
+        </Alert>
+      )}
 
       {showForm && (
         <Card title="Add a class or shift">
@@ -579,10 +623,19 @@ export default function CalendarPage() {
                       location={e.location}
                       clash={clashedIds.has(e.id!)}
                       meta={
-                        approvedOff.has(e.id!) ? <span>Approved off</span> : undefined
+                        <>
+                          {e.workplace_shift_id && <span>From your boss</span>}
+                          {approvedOff.has(e.id!) && <span>Approved off</span>}
+                        </>
                       }
                       trailing={
-                        <IconButton icon="trash" label={`Delete ${e.title}`} plain onClick={() => deleteEvent(e.id!)} />
+                        e.workplace_shift_id ? (
+                          <Button size="sm" variant="ghost" href={`/requests/new?eventId=${e.id}`}>
+                            Ask boss
+                          </Button>
+                        ) : (
+                          <IconButton icon="trash" label={`Delete ${e.title}`} plain onClick={() => deleteEvent(e.id!)} />
+                        )
                       }
                     />
                   ))}

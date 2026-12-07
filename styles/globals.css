@@ -1,4 +1,4 @@
-/* ShiftKelas design tokens — the one place colours, radii and fonts live.
+/* BolehOff design tokens — the one place colours, radii and fonts live.
    Components in components/ui read these; pages should too (var(--…)),
    never hard-coded hex values. */
 :root {
@@ -230,3 +230,4 @@ textarea {
     transition-duration: 1ms !important;
   }
 }
+

@@ -15,3 +15,5 @@ tsconfig.tsbuildinfo
 # misc
 *.log
 .DS_Store
+
+supabase/.temp/

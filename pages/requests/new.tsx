@@ -6,6 +6,8 @@ import { normalizeMyPhone } from "@/lib/whatsapp";
 import { addDaysIso, formatRange, mytTodayIso } from "@/lib/dates";
 import { formatMyDate } from "@/lib/boss-side";
 import { manualRequestMessage } from "@/lib/manual-templates";
+import { calendarNextUrl } from "@/lib/safe-path";
+import { MessageReady } from "@/components/MessageReady";
 import type { Event } from "@/lib/types";
 import type { RequestLanguage } from "@/lib/request-schema";
 import { Alert, AppShell, Button, Card, Icon, Loading, PageHeader, Segmented, TextArea, TextInput, ui } from "@/components/ui";
@@ -19,6 +21,14 @@ const LANGUAGES: { value: RequestLanguage; label: string }[] = [
   { value: "bm", label: "BM" },
   { value: "manglish", label: "Manglish" },
 ];
+
+interface Membership {
+  workplace_id: string;
+  staff_name: string;
+  name: string;
+  boss_name: string;
+  boss_phone: string;
+}
 
 export default function NewRequestPage() {
   const router = useRouter();
@@ -43,15 +53,36 @@ export default function NewRequestPage() {
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ waUrl: string; bossName: string } | null>(null);
+  // Optional workplace: pick one and the boss name/number come from the
+  // server. "Another boss" keeps the manual form.
+  const [memberships, setMemberships] = useState<Membership[]>([]);
+  const [workplaceId, setWorkplaceId] = useState<string>("none");
 
   useEffect(() => {
     supabaseBrowser().auth.getSession().then(({ data }) => {
       if (!data.session) {
-        const next = router.asPath;
-        router.replace(`/calendar?next=${encodeURIComponent(next)}`);
+        router.replace(calendarNextUrl(router.asPath));
         return;
       }
       setSession(data.session);
+      // Load the student's workplaces (boss name + number filled from the server).
+      fetch("/api/workplaces", {
+        headers: { Authorization: `Bearer ${data.session.access_token}` },
+      })
+        .then(async (res) => {
+          const data = await res.json();
+          if (res.ok && Array.isArray(data.memberships)) {
+            setMemberships(data.memberships);
+            // One workplace only: pick it by default and fill the boss fields.
+            if (data.memberships.length === 1) {
+              const m = data.memberships[0];
+              setWorkplaceId(m.workplace_id);
+              setForm((f) => ({ ...f, boss_name: m.boss_name, boss_phone: m.boss_phone }));
+            }
+          }
+        })
+        .catch(() => {});
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -175,6 +206,7 @@ export default function NewRequestPage() {
           shift_event_id: shift?.id ?? null,
           clash_event_id: clashEvent?.id ?? null,
           cover_id: coverId ?? null,
+          workplace_id: workplaceId !== "none" ? workplaceId : null,
           request_date: form.request_date,
           reason: form.reason,
           boss_name: form.boss_name,
@@ -186,8 +218,10 @@ export default function NewRequestPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Save failed");
       // The server returns the finished wa.me URL (message + approval link).
-      window.location.href = data.wa_url;
-      router.push("/requests");
+      // Save succeeded once — show the "message ready" screen instead of the
+      // form, so it can't be saved twice by double tapping.
+      setSaved({ waUrl: data.wa_url, bossName: form.boss_name });
+      setSending(false);
     } catch (e: any) {
       setError(e.message);
       setSending(false);
@@ -202,7 +236,32 @@ export default function NewRequestPage() {
     );
   }
 
+  if (saved) {
+    return (
+      <AppShell>
+        <PageHeader title={<>New <em>request</em></>} />
+        <MessageReady
+          title="Request saved"
+          intro={`Now send it to ${saved.bossName} on WhatsApp.`}
+          waUrl={saved.waUrl}
+          backHref="/requests"
+          backLabel="Back to my requests"
+        />
+      </AppShell>
+    );
+  }
+
   const canDraft = !!(form.request_date && form.reason && form.boss_name && form.boss_phone);
+  const pickedMembership = memberships.find((m) => m.workplace_id === workplaceId) ?? null;
+
+  function chooseWorkplace(id: string) {
+    setWorkplaceId(id);
+    const m = memberships.find((x) => x.workplace_id === id);
+    // A workplace fills the boss fields; "Another boss" clears them for
+    // manual entry.
+    if (m) setForm((f) => ({ ...f, boss_name: m.boss_name, boss_phone: m.boss_phone }));
+    else setForm((f) => ({ ...f, boss_name: "", boss_phone: "" }));
+  }
 
   return (
     <AppShell>
@@ -240,6 +299,51 @@ export default function NewRequestPage() {
         </Button>
       )}
 
+      {memberships.length > 0 && state === "form" && (
+        <Card>
+          <p className={styles.meta} style={{ margin: "0 0 8px" }}>Send this request to</p>
+          {/* Vertical list, not pills: long workplace names must fit 360px. */}
+          <div role="radiogroup" aria-label="Workplace" className={ui.stack} style={{ gap: 6 }}>
+            {[
+              ...memberships.map((m) => ({ id: m.workplace_id, label: `${m.name} (${m.boss_name})` })),
+              { id: "none", label: "Another boss" },
+            ].map((o) => {
+              const active = workplaceId === o.id;
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => chooseWorkplace(o.id)}
+                  style={{
+                    width: "100%",
+                    textAlign: "left",
+                    padding: "8px 10px",
+                    borderRadius: 10,
+                    border: `1px solid ${active ? "var(--brand, var(--border))" : "var(--border)"}`,
+                    background: active ? "var(--brand-soft, transparent)" : "transparent",
+                    fontWeight: active ? 600 : 400,
+                    color: "var(--text)",
+                    fontFamily: "inherit",
+                    fontSize: "0.92rem",
+                    overflowWrap: "anywhere",
+                    cursor: "pointer",
+                  }}
+                >
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+          {pickedMembership && (
+            <p className={styles.meta} style={{ margin: "8px 0 0" }}>
+              Boss: {pickedMembership.boss_name} · {pickedMembership.boss_phone} (from your workplace)
+            </p>
+          )}
+        </Card>
+      )}
+
       {state === "form" && (
         <Card>
           <TextInput
@@ -259,6 +363,7 @@ export default function NewRequestPage() {
             label="Boss's name"
             placeholder="e.g. Mr Lim"
             value={form.boss_name}
+            readOnly={!!pickedMembership}
             onChange={(e) => setForm({ ...form, boss_name: e.target.value })}
           />
           <TextInput
@@ -267,6 +372,7 @@ export default function NewRequestPage() {
             inputMode="tel"
             placeholder="012-345 6789"
             value={form.boss_phone}
+            readOnly={!!pickedMembership}
             onChange={(e) => setForm({ ...form, boss_phone: e.target.value })}
           />
           <p className={styles.meta} style={{ margin: "4px 0 8px" }}>Write it in</p>

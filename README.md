@@ -57,11 +57,11 @@ approve/reject via a unique public link in the message.
 ### Setup
 
 Run the migrations in order — `001_events.sql`, `002_events_user_required.sql`,
-`003_requests.sql`, `004_boss_side.sql`, `005_lock_request_decisions.sql`
-(column-level grants that stop students from setting `status` directly), then
-`006_cover.sql` (cover feature tables; run it after 005 and before deploying
-the cover code — if 005 is run again, run 006 again too). Only 005 and 006
-are safe to run twice; 001–004 are one-time migrations. Add
+`003_requests.sql`, `004_boss_side.sql`, `005_lock_request_decisions.sql`,
+`006_cover.sql` (cover feature), then `007_workplaces.sql` (optional boss
+workplace accounts; run after 005/006 — if 005 is run again, run 006 and 007
+again). Only 005, 006 and 007 are safe to run twice; 001–004 are one-time
+migrations. Add
 `APP_BASE_URL` (public URL of the app) to `.env.local` — it is used to build
 the boss approval link embedded in the WhatsApp message.
 
@@ -73,3 +73,4 @@ the boss approval link embedded in the WhatsApp message.
 4. "Send via WhatsApp" saves the request as pending and opens `wa.me` with the message plus the boss approval link (`/r/<token>`, links stay valid for 30 days from the later of the created date and the requested date).
 5. The boss opens the link on their phone and Approves/Rejects with an optional note; the student sees the status on My Requests.
 6. If a request is still pending after 2 days (read-time check on `created_at`, no cron), My Requests shows "Nudge boss" — ILMU drafts a short follow-up and a new wa.me link opens with the approval link appended; `nudged_at`/`nudge_count` are recorded. Nudging is refused (409) once the approval link has expired — send a new request instead.
+

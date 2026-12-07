@@ -14,6 +14,8 @@ import {
 } from "@/components/ui";
 import { formatMyDate, formatMyDateTime } from "@/lib/boss-side";
 import { formatRange } from "@/lib/dates";
+import { stripResponseLine } from "@/lib/message-text";
+import { PublicBrand } from "@/components/PublicBrand";
 import styles from "./boss.module.css";
 
 // Boss response page — public, no login. The boss opens /r/[token] from the
@@ -141,7 +143,7 @@ export default function BossResponsePage() {
 
   return (
     <AppShell nav={false}>
-      <p className={styles.brand}>ShiftKelas</p>
+      <PublicBrand />
 
       {state === "loading" && <Skeleton height={180} count={2} />}
 
@@ -172,7 +174,7 @@ export default function BossResponsePage() {
             <p className={styles.date}>{formatMyDate(request.request_date)}</p>
             <p className={styles.label}>Reason</p>
             <p className={styles.value}>{request.reason}</p>
-            <blockquote className={styles.message}>{request.message}</blockquote>
+            <blockquote className={styles.message}>{stripResponseLine(request.message)}</blockquote>
           </Card>
 
           {others && others.count > 0 ? (

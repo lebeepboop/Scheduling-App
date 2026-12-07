@@ -1,4 +1,4 @@
-# ShiftKelas — Project Context
+# BolehOff — Project Context
 
 > Context file for AI coding assistants (ILMUCode) working in this repo.
 > Read this before writing any code. If this file and the existing code disagree, **the existing code wins**: follow what is already built and point out the mismatch.
@@ -7,7 +7,7 @@
 
 ## 1. What we are building
 
-**ShiftKelas** is a mobile-first web app (PWA) for **Malaysian university students who work part-time**. It puts their class timetable and work shifts in one place, catches clashes, and turns off-day / shift-change requests to their boss into **records the boss can't forget**.
+**BolehOff** is a mobile-first web app (PWA) for **Malaysian university students who work part-time**. It puts their class timetable and work shifts in one place, catches clashes, and turns off-day / shift-change requests to their boss into **records the boss can't forget**.
 
 Built for the **ILMU Code Hackathon** (theme: help locals). We must use **ILMUCode** to build and the **ILMU chatbot/API** inside the product.
 
@@ -19,7 +19,7 @@ Built for the **ILMU Code Hackathon** (theme: help locals). We must use **ILMUCo
 - In October she asked her boss on WhatsApp for a day off in December. He said "ok noted 👍". By December the message is buried, he forgets, puts her on the roster, and the shop ends up **short of staff**.
 
 **Core line:** "Schedules are messy. WhatsApp forgets."
-**Pitch line:** "Your calendar can show you a clash. It can't fix it with your boss. ShiftKelas does."
+**Pitch line:** "Your calendar can show you a clash. It can't fix it with your boss. BolehOff does."
 
 ### Why not just use iPhone / Google Calendar?
 
@@ -189,3 +189,4 @@ supabase/migrations/
 6. Keep ILMU calls server-side; validate AI output with Zod.
 7. Put pure logic (e.g. clash detection) in `lib/` as plain functions so it can be tested.
 8. After finishing, list: files changed, any new env vars, any migration to run, and how to test it manually.
+

@@ -75,7 +75,7 @@ function Swirl() {
   );
 }
 
-/** ShiftKelas mascot: a sun. `worried` when something needs sorting. */
+/** BolehOff mascot: a sun. `worried` when something needs sorting. */
 export function Mascot({ size = 92, mood = "happy" }: { size?: number; mood?: "happy" | "worried" }) {
   const rays = Array.from({ length: 12 }, (_, i) => i * 30);
   return (
@@ -108,3 +108,4 @@ export function Mascot({ size = 92, mood = "happy" }: { size?: number; mood?: "h
     </svg>
   );
 }
+

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ComponentProps } from "react";
+import { useRouter } from "next/router";
 import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { findClashes } from "@/lib/clash";
@@ -6,6 +7,7 @@ import { addDaysIso, MYT_LABEL, mytTodayIso, mytWeekStartIso, weekDays } from "@
 import { isDismissed, dismiss } from "@/lib/dismissed";
 import type { ForgottenShift } from "@/lib/roster-check";
 import { isNearMonthEnd, type RosterReminder } from "@/lib/roster-reminder";
+import { MessageReady } from "@/components/MessageReady";
 import { formatMonth, formatMyDate } from "@/lib/boss-side";
 import { ForgottenShifts, forgottenKey } from "@/components/ForgottenShifts";
 import { TextInput } from "@/components/ui";
@@ -66,6 +68,7 @@ function displayName(session: Session): string {
 }
 
 export default function HomePage() {
+  const router = useRouter();
   const [session, setSession] = useState<Session | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [events, setEvents] = useState<Event[]>([]);
@@ -80,6 +83,7 @@ export default function HomePage() {
   const [approvedOffIds, setApprovedOffIds] = useState<string[]>([]);
   const [remindingKey, setRemindingKey] = useState<string | null>(null);
   const [remindError, setRemindError] = useState<string | null>(null);
+  const [remindReady, setRemindReady] = useState<{ waUrl: string } | null>(null);
 
   // Roster-reminder prompt (next month), only near month end, hidden once
   // sent or dismissed. Optional: a failure hides the card only.
@@ -94,11 +98,18 @@ export default function HomePage() {
   useEffect(() => {
     const sb = supabaseBrowser();
     sb.auth.getSession().then(({ data }) => {
+      // Metadata role ONLY picks which home page opens — never permissions.
+      const role = (data.session?.user.user_metadata ?? {}).role;
+      if (data.session && role === "boss") {
+        router.replace("/boss");
+        return;
+      }
       setSession(data.session);
       setAuthChecked(true);
     });
     const { data: sub } = sb.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => sub.subscription.unsubscribe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const days = useMemo(() => weekDays(mytWeekStartIso()), []);
@@ -203,7 +214,8 @@ export default function HomePage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Could not prepare the reminder");
-      window.location.href = data.wa_url;
+      // Show the "message ready" screen; WhatsApp opens in a new tab from there.
+      setRemindReady({ waUrl: data.wa_url });
     } catch (e: any) {
       setRemindError(e.message ?? "Could not prepare the reminder");
     } finally {
@@ -401,12 +413,22 @@ export default function HomePage() {
       <HeroCard {...heroProps()} />
 
       {remindError && <ErrorState message={remindError} />}
-      <ForgottenShifts
-        items={forgotten}
-        onRemind={remindBoss}
-        onDismiss={notThisJob}
-        remindingId={remindingKey}
-      />
+      {remindReady && (
+        <MessageReady
+          title="Reminder ready"
+          intro="Open WhatsApp to remind your boss about the approved day off."
+          waUrl={remindReady.waUrl}
+          onBack={() => setRemindReady(null)}
+        />
+      )}
+      {!remindReady && (
+        <ForgottenShifts
+          items={forgotten}
+          onRemind={remindBoss}
+          onDismiss={notThisJob}
+          remindingId={remindingKey}
+        />
+      )}
 
       {reminders && reminders.length > 0 && (
         <>
@@ -423,8 +445,9 @@ export default function HomePage() {
                     size="sm"
                     variant="accent"
                     icon="whatsapp"
+                    external
+                    href={r.wa_url}
                     onClick={() => {
-                      window.location.href = r.wa_url;
                       dismiss(`${r.key}:${r.month}`);
                       setDismissedReminders((prev) => [...prev, `${r.key}:${r.month}`]);
                     }}
@@ -540,7 +563,7 @@ function Landing() {
   return (
     <AppShell nav={false}>
       <p className={ui.muted} style={{ fontFamily: "var(--font-display)", fontSize: "1.1rem", margin: "6px 0 18px" }}>
-        ShiftKelas
+        BolehOff
       </p>
       <HeroCard
         title={
@@ -573,3 +596,4 @@ function Landing() {
     </AppShell>
   );
 }
+

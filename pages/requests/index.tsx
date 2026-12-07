@@ -8,6 +8,7 @@ import { coverConfirmedMessage } from "@/lib/cover";
 import { buildWaUrl } from "@/lib/whatsapp";
 import { isDismissed, dismiss } from "@/lib/dismissed";
 import type { RosterReminder } from "@/lib/roster-reminder";
+import { MessageReady } from "@/components/MessageReady";
 import {
   Alert,
   AppShell,
@@ -32,11 +33,22 @@ interface RequestRow {
   request_date: string;
   reason: string;
   boss_name: string;
+  boss_phone: string;
+  message: string;
   status: "pending" | "approved" | "rejected";
   boss_note: string | null;
   nudge_count: number;
   overdue: boolean;
   cover_id: string | null;
+}
+
+interface Membership {
+  workplace_id: string;
+  staff_name: string;
+  name: string;
+  boss_name: string;
+  boss_phone: string;
+  joined_at?: string;
 }
 
 interface CoverRow {
@@ -71,10 +83,16 @@ export default function MyRequestsPage() {
   const [reload, setReload] = useState(0);
   // Roster reminders for next month. Optional: a failure hides the cards only.
   const [reminders, setReminders] = useState<RosterReminder[] | null>(null);
-  const [sendingReminder, setSendingReminder] = useState<string | null>(null);
   const [reminderError, setReminderError] = useState<string | null>(null);
   // Cover asks (optional fetch; a failure hides the section only).
   const [covers, setCovers] = useState<CoverRow[] | null>(null);
+  // "Message ready" screen after a nudge is prepared.
+  const [nudgeReady, setNudgeReady] = useState<{ waUrl: string } | null>(null);
+  // "Tell <name> it's confirmed" disappears straight after tapping.
+  const [coverTold, setCoverTold] = useState<string[]>([]);
+  // Student's workplaces: visible and leavable here.
+  const [memberships, setMemberships] = useState<Membership[] | null>(null);
+  const [leavingId, setLeavingId] = useState<string | null>(null);
 
   useEffect(() => {
     supabaseBrowser().auth.getSession().then(({ data }) => {
@@ -131,7 +149,7 @@ export default function MyRequestsPage() {
     };
   }, [session, reload]);
 
-  // Cover asks. Optional fetch; a failure hides the section only.
+  // Cover asks + workplaces. Optional fetches; a failure hides the sections.
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
@@ -143,10 +161,41 @@ export default function MyRequestsPage() {
         if (!cancelled && data) setCovers(data.covers ?? []);
       })
       .catch(() => {});
+    fetch("/api/workplaces", {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setMemberships(data.memberships ?? []);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [session, reload]);
+
+  async function leaveWorkplace(workplaceId: string, name: string) {
+    if (!session) return;
+    if (!window.confirm(`Leave ${name}? Your boss won't see your requests any more.`)) return;
+    setLeavingId(workplaceId);
+    try {
+      const res = await fetch("/api/workplaces", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ action: "leave", workplace_id: workplaceId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Leave failed");
+      setMemberships((prev) => (prev ?? []).filter((m) => m.workplace_id !== workplaceId));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLeavingId(null);
+    }
+  }
 
   async function nudge(req: RequestRow) {
     if (!session) return;
@@ -159,7 +208,8 @@ export default function MyRequestsPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Nudge failed");
-      window.location.href = data.wa_url;
+      // Show the "message ready" screen; the student opens WhatsApp in a new tab.
+      setNudgeReady({ waUrl: data.wa_url });
       setReload((r) => r + 1);
     } catch (e: any) {
       setError(e.message);
@@ -178,16 +228,19 @@ export default function MyRequestsPage() {
 
   const visible = requests.filter((r) => r.status === filter);
 
-  async function sendReminder(reminder: RosterReminder) {
-    if (!session) return;
-    setSendingReminder(reminder.key);
-    setReminderError(null);
-    try {
-      // wa_url is built server-side from the saved phone + template.
-      window.location.href = reminder.wa_url;
-    } finally {
-      setSendingReminder(null);
-    }
+  if (nudgeReady) {
+    return (
+      <AppShell>
+        <PageHeader title={<>Nudge <em>ready</em></>} />
+        <MessageReady
+          title="Nudge ready"
+          intro="Open WhatsApp to send the friendly follow-up to your boss."
+          waUrl={nudgeReady.waUrl}
+          onBack={() => setNudgeReady(null)}
+          backLabel="Back to my requests"
+        />
+      </AppShell>
+    );
   }
 
   return (
@@ -258,6 +311,33 @@ export default function MyRequestsPage() {
         </Card>
       )}
 
+      {memberships && memberships.length > 0 && (
+        <Card title="My workplaces">
+          {memberships.map((m) => (
+            <div
+              key={m.workplace_id}
+              style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 0", borderBottom: "1px solid var(--border)" }}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <strong>{m.name}</strong>
+                <p className={styles.meta} style={{ margin: 0 }}>
+                  On the roster as {m.staff_name} · boss {m.boss_name}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon="logout"
+                loading={leavingId === m.workplace_id}
+                onClick={() => leaveWorkplace(m.workplace_id, m.name)}
+              >
+                Leave
+              </Button>
+            </div>
+          ))}
+        </Card>
+      )}
+
       {reminderError && <ErrorState message={reminderError} />}
       {reminders && reminders.length > 0 && (
         <>
@@ -275,8 +355,8 @@ export default function MyRequestsPage() {
               <Button
                 variant="accent"
                 icon="whatsapp"
-                loading={sendingReminder === r.key}
-                onClick={() => sendReminder(r)}
+                external
+                href={r.wa_url}
               >
                 Send reminder on WhatsApp
               </Button>
@@ -323,6 +403,17 @@ export default function MyRequestsPage() {
               {r.nudge_count > 0 ? ` · nudged ${r.nudge_count}×` : ""}
             </p>
             {r.boss_note && <blockquote className={styles.note}>“{r.boss_note}”</blockquote>}
+            {r.status === "pending" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="whatsapp"
+                external
+                href={buildWaUrl(r.boss_phone, r.message)}
+              >
+                Open WhatsApp again
+              </Button>
+            )}
             {r.status === "pending" && r.overdue && (
               <>
                 <Alert tone="warning">No answer for a few days. A friendly nudge usually helps.</Alert>
@@ -336,7 +427,7 @@ export default function MyRequestsPage() {
               (() => {
                 const cover = (covers ?? []).find((c) => c.id === r.cover_id);
                 if (!cover) return null;
-                if (isDismissed(`cover-told:${r.id}`)) return null;
+                if (isDismissed(`cover-told:${r.id}`) || coverTold.includes(r.id)) return null;
                 const message = coverConfirmedMessage(
                   cover.language,
                   cover.coworker_name,
@@ -347,9 +438,11 @@ export default function MyRequestsPage() {
                   <Button
                     variant="accent"
                     icon="whatsapp"
+                    external
+                    href={buildWaUrl(cover.coworker_phone, message)}
                     onClick={() => {
-                      window.location.href = buildWaUrl(cover.coworker_phone, message);
                       dismiss(`cover-told:${r.id}`);
+                      setCoverTold((prev) => [...prev, r.id]);
                     }}
                   >
                     Tell {cover.coworker_name} it&apos;s confirmed

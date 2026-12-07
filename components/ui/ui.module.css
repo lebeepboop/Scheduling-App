@@ -137,7 +137,9 @@
   text-decoration: none;
   cursor: pointer;
   transition: transform 0.08s ease, filter 0.15s ease, background 0.15s ease;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 .btn:active:not(:disabled) { transform: scale(0.98); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -198,6 +200,7 @@
   border-radius: var(--radius-lg);
   padding: 18px;
   margin-bottom: 14px;
+  overflow-wrap: anywhere;
 }
 .cardTight { padding: 6px 14px; }
 .cardTitle { margin: 0 0 12px; font-size: 1.15rem; }
@@ -445,6 +448,7 @@ textarea.control { min-height: 110px; resize: vertical; }
   margin: 12px 0;
   border-radius: var(--radius);
   font-size: 0.9rem;
+  overflow-wrap: anywhere;
 }
 .alert svg { flex: none; margin-top: 1px; }
 .alertBody { flex: 1; min-width: 0; }
@@ -542,7 +546,7 @@ textarea.control { min-height: 110px; resize: vertical; }
 
 /* ---------- Utilities ---------- */
 .stack { display: flex; flex-direction: column; gap: 8px; }
-.row { display: flex; align-items: center; gap: 8px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .muted { color: var(--text-2); }
 
 /* ================================================================== *

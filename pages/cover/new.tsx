@@ -6,6 +6,8 @@ import { normalizeMyPhone } from "@/lib/whatsapp";
 import { formatMyDate } from "@/lib/boss-side";
 import { formatRange } from "@/lib/dates";
 import { coverMessage } from "@/lib/cover";
+import { MessageReady } from "@/components/MessageReady";
+import { calendarNextUrl } from "@/lib/safe-path";
 import type { RequestLanguage } from "@/lib/request-schema";
 import { Alert, AppShell, Button, Card, EmptyState, Icon, Loading, PageHeader, Segmented, Skeleton, TextArea, TextInput } from "@/components/ui";
 import styles from "../requests/requests.module.css";
@@ -53,11 +55,12 @@ export default function NewCoverPage() {
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ waUrl: string; coworkerName: string } | null>(null);
 
   useEffect(() => {
     supabaseBrowser().auth.getSession().then(({ data }) => {
       if (!data.session) {
-        router.replace(`/calendar?next=${encodeURIComponent(router.asPath)}`);
+        router.replace(calendarNextUrl(router.asPath));
         return;
       }
       setSession(data.session);
@@ -166,9 +169,10 @@ export default function NewCoverPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Save failed");
-      // wa.me URL with the /c/<token> link appended by the server.
-      window.location.href = data.wa_url;
-      router.push("/requests");
+      // wa.me URL with the /c/<token> link appended by the server. Saved
+      // once — show the "message ready" screen so it can't double-save.
+      setSaved({ waUrl: data.wa_url, coworkerName: form.coworker_name });
+      setSending(false);
     } catch (e: any) {
       setError(e.message);
       setSending(false);
@@ -209,6 +213,21 @@ export default function NewCoverPage() {
     return (
       <AppShell>
         <Loading />
+      </AppShell>
+    );
+  }
+
+  if (saved) {
+    return (
+      <AppShell>
+        <PageHeader title={<>New <em>cover request</em></>} />
+        <MessageReady
+          title="Cover request saved"
+          intro={`Now send it to ${saved.coworkerName} on WhatsApp. Their answer lands on your My Requests page.`}
+          waUrl={saved.waUrl}
+          backHref="/requests"
+          backLabel="Back to my requests"
+        />
       </AppShell>
     );
   }

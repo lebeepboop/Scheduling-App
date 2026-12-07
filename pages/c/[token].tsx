@@ -3,6 +3,7 @@ import { useRouter } from "next/router";
 import { formatMyDate } from "@/lib/boss-side";
 import { formatRange } from "@/lib/dates";
 import { Alert, AppShell, Button, Card, EmptyState, ErrorState, PageHeader, Skeleton, ui } from "@/components/ui";
+import { PublicBrand } from "@/components/PublicBrand";
 import styles from "../r/boss.module.css";
 
 // Coworker page — public, no login. They open /c/<token> from the student's
@@ -105,7 +106,7 @@ export default function CoverResponsePage() {
 
   return (
     <AppShell nav={false}>
-      <p className={styles.brand}>ShiftKelas</p>
+      <PublicBrand />
 
       {state === "loading" && <Skeleton height={160} count={2} />}
 

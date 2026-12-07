@@ -4,6 +4,26 @@
   font-size: 1.05rem;
   color: var(--text-2);
 }
+.publicBrand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 18px;
+}
+.publicBrandText {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+  min-width: 0;
+}
+.publicBrandName {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+}
+.publicBrandTag {
+  font-size: 0.78rem;
+  color: var(--text-2);
+}
 .label {
   margin: 0 0 2px;
   font-size: 0.75rem;
@@ -26,6 +46,7 @@
   white-space: pre-wrap;
   font-size: 0.92rem;
   color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 .summaryList {
   list-style: none;

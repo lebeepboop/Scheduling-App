@@ -19,10 +19,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).json({ error: "Valid event id is required" });
   }
 
+  // Row-level security blocks changes to shifts on the boss's roster, which
+  // looks the same as "not found" — tell the student which one it was.
+  const client = auth.client;
+  async function refuse() {
+    const { data: row } = await client.from("events").select("*").eq("id", id).maybeSingle();
+    if (row?.workplace_shift_id) {
+      return res.status(403).json({ error: "This shift is from your boss's roster. Ask your boss to change it." });
+    }
+    return res.status(404).json({ error: "Event not found" });
+  }
+
   if (req.method === "DELETE") {
     const { data, error } = await auth.client.from("events").delete().eq("id", id).select();
     if (error) return res.status(500).json({ error: error.message });
-    if (!data || data.length === 0) return res.status(404).json({ error: "Event not found" });
+    if (!data || data.length === 0) return refuse();
     return res.status(200).json({ ok: true });
   }
 
@@ -37,6 +48,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     .select()
     .maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
-  if (!data) return res.status(404).json({ error: "Event not found" });
+  if (!data) return refuse();
   return res.status(200).json({ event: data });
 }

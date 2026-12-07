@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from "next";
-import { parseSchedule, parseScheduleBlocks } from "@/lib/ilmu";
+import { parseSchedule, parseScheduleBlocks, IlmuEmptyError, IlmuTooLongError, IlmuUnavailableError, IlmuUnusableError } from "@/lib/ilmu";
 import { requireUser } from "@/lib/api-auth";
 import { coworkerShiftsSchema } from "@/lib/cover-schema";
 import { sanitizeCoworkers } from "@/lib/cover";
@@ -62,7 +62,27 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         raw_source: (text ?? "").slice(0, 2000) || null,
         user_id: auth.user.id,
       }));
-      const { data, error } = await auth.client.from("events").insert(rows).select();
+      // Skip shifts that are already there from the boss's published roster.
+      const shiftDates = [...new Set(rows.filter((r) => r.kind === "shift").map((r) => r.date))];
+      const fromBoss = new Set<string>();
+      if (shiftDates.length > 0) {
+        const { data: linked, error: linkedError } = await auth.client
+          .from("events")
+          .select("date, start_time, end_time")
+          .eq("kind", "shift")
+          .not("workplace_shift_id", "is", null)
+          .in("date", shiftDates);
+        if (linkedError) console.error("parse endpoint roster check:", linkedError.message);
+        for (const e of linked ?? []) fromBoss.add(`${e.date}|${e.start_time.slice(0, 5)}|${e.end_time.slice(0, 5)}`);
+      }
+      const newRows = rows.filter(
+        (r) => r.kind !== "shift" || !fromBoss.has(`${r.date}|${r.start_time}|${r.end_time}`),
+      );
+      const skipped = rows.length - newRows.length;
+      const { data, error } =
+        newRows.length > 0
+          ? await auth.client.from("events").insert(newRows).select()
+          : { data: [], error: null };
       if (error) return res.status(500).json({ error: `Failed to save: ${error.message}` });
 
       // Coworkers: insert the new rows FIRST, then delete the user's older
@@ -103,7 +123,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         }
       }
 
-      return res.status(200).json({ events: data, saved: data.length, saved_coworkers: savedCoworkers });
+      return res.status(200).json({ events: data, saved: data.length, skipped, saved_coworkers: savedCoworkers });
     } catch (err: any) {
       console.error("parse endpoint save:", err);
       return res.status(500).json({ error: err.message ?? "Save failed" });
@@ -124,8 +144,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const parsed = await parseSchedule(parseScheduleBlocks(text, file));
 
     return res.status(200).json({ events: parsed });
-  } catch (err: any) {
-    console.error("parse endpoint:", err);
-    res.status(500).json({ error: err.message ?? "Parsing failed" });
+  } catch (err) {
+    // Technical details stay in the server log; the student gets a clear
+    // message with a sensible status.
+    console.error("parse endpoint:", err instanceof Error ? err.message : err);
+    if (err instanceof IlmuEmptyError) {
+      return res.status(422).json({ error: err.message });
+    }
+    if (err instanceof IlmuTooLongError) {
+      return res.status(422).json({ error: err.message });
+    }
+    if (err instanceof IlmuUnusableError) {
+      return res.status(502).json({ error: err.message });
+    }
+    return res.status(502).json({ error: new IlmuUnavailableError().message });
   }
 }

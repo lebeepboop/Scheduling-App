@@ -19,7 +19,7 @@ export default function App({ Component, pageProps }: AppProps) {
       <Head>
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="theme-color" content="#111113" />
-        <title>ShiftKelas</title>
+        <title>BolehOff</title>
       </Head>
       <div className={`app-root ${fraunces.variable} ${inter.variable}`}>
         <Component {...pageProps} />
@@ -27,3 +27,4 @@ export default function App({ Component, pageProps }: AppProps) {
     </>
   );
 }
+
