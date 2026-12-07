@@ -4,8 +4,11 @@ import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { normalizeMyPhone } from "@/lib/whatsapp";
 import { formatMyDate } from "@/lib/boss-side";
-import { formatRange } from "@/lib/dates";
-import { coverMessage } from "@/lib/cover";
+import { formatRange, mytTodayIso } from "@/lib/dates";
+import { coverMessage, type SwapShift } from "@/lib/cover";
+import type { TeamSuggestion } from "@/lib/cover-team";
+import { normalizeStaffName } from "@/lib/staff-name";
+import { DayPicker } from "@/components/DayPicker";
 import { MessageReady } from "@/components/MessageReady";
 import { calendarNextUrl } from "@/lib/safe-path";
 import type { RequestLanguage } from "@/lib/request-schema";
@@ -30,10 +33,12 @@ interface ShiftInfo {
   location: string | null;
 }
 
-interface Suggestion {
-  name: string;
-  note: string;
-}
+const shiftText = (s: { date: string; start_time: string; end_time: string }) =>
+  `${formatMyDate(s.date)}, ${formatRange(s.start_time, s.end_time)}`;
+
+const NO_SWAP = { date: "", start_time: "", end_time: "", location: null as string | null };
+const sameShift = (a: SwapShift, b: SwapShift) =>
+  a.date === b.date && a.start_time === b.start_time && a.end_time === b.end_time;
 
 export default function NewCoverPage() {
   const router = useRouter();
@@ -45,14 +50,17 @@ export default function NewCoverPage() {
 
   const [shift, setShift] = useState<ShiftInfo | null>(null);
   const [shiftMissing, setShiftMissing] = useState(false);
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [suggestions, setSuggestions] = useState<TeamSuggestion[]>([]);
   const [rosterLoaded, setRosterLoaded] = useState(false);
-  const [form, setForm] = useState({ coworker_name: "", coworker_phone: "", message: "" });
-  // Once the student edits the message by hand, name/language changes stop
-  // overwriting it; a "Reset message" button rebuilds it from the template.
-  const [messageEdited, setMessageEdited] = useState(false);
+  const [form, setForm] = useState({ coworker_name: "", coworker_phone: "" });
+  // Swap: the coworker's shift the student offers to take in return.
+  const [mode, setMode] = useState<"cover" | "swap">("cover");
+  const [swap, setSwap] = useState(NO_SWAP);
+  const [otherShift, setOtherShift] = useState(false);
+  // null = follow the template. Once the student edits the message by hand,
+  // name, language and swap changes stop overwriting it.
+  const [editedMessage, setEditedMessage] = useState<string | null>(null);
   const [language, setLanguage] = useState<RequestLanguage>("en");
-  const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ waUrl: string; coworkerName: string } | null>(null);
@@ -85,17 +93,6 @@ export default function NewCoverPage() {
         setShift(data.shift);
         setSuggestions(data.suggestions ?? []);
         setRosterLoaded(true);
-        const s = data.shift as ShiftInfo;
-        setForm((f) => ({
-          ...f,
-          message: coverMessage(
-            language,
-            f.coworker_name || "there",
-            formatMyDate(s.date),
-            formatRange(s.start_time, s.end_time),
-            s.location,
-          ),
-        }));
       })
       .catch((e) => {
         if (!cancelled) setError(e.message);
@@ -109,33 +106,31 @@ export default function NewCoverPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, eventId]);
 
-  // Shared by picking a suggestion and typing a name: keep the message in
-  // sync with the name unless the student edited it by hand.
-  function setNameAndMaybeRebuild(name: string) {
-    if (shift && !messageEdited) {
-      setForm((f) => ({
-        ...f,
-        coworker_name: name,
-        message: coverMessage(language, name || "there", formatMyDate(shift.date), formatRange(shift.start_time, shift.end_time), shift.location),
-      }));
-    } else {
-      setForm((f) => ({ ...f, coworker_name: name }));
+  // Another person means another list of shifts to swap with.
+  function setName(name: string) {
+    setForm((f) => ({ ...f, coworker_name: name }));
+    if (normalizeStaffName(name) !== normalizeStaffName(form.coworker_name)) {
+      setSwap(NO_SWAP);
+      setOtherShift(false);
     }
   }
 
-  function pickName(name: string) {
-    setNameAndMaybeRebuild(name);
-  }
-
-  // Always rebuilds (force), clearing the hand-edited flag.
-  function rebuildMessage(lang: RequestLanguage, name: string) {
-    setMessageEdited(false);
-    if (!shift) return;
-    setForm((f) => ({
-      ...f,
-      message: coverMessage(lang, name || "there", formatMyDate(shift.date), formatRange(shift.start_time, shift.end_time), shift.location),
-    }));
-  }
+  const theirShifts =
+    suggestions.find((s) => normalizeStaffName(s.name) === normalizeStaffName(form.coworker_name))?.shifts ?? [];
+  const offer: SwapShift | null =
+    mode === "swap" && swap.date && swap.start_time && swap.end_time ? swap : null;
+  const message =
+    editedMessage ??
+    (shift
+      ? coverMessage(
+          language,
+          form.coworker_name.trim() || "there",
+          formatMyDate(shift.date),
+          formatRange(shift.start_time, shift.end_time),
+          shift.location,
+          offer && { dateFormatted: formatMyDate(offer.date), timeRange: formatRange(offer.start_time, offer.end_time) },
+        )
+      : "");
 
   async function sendViaWhatsApp() {
     if (!session || !shift) return;
@@ -163,8 +158,9 @@ export default function NewCoverPage() {
           clash_event_id: clashWith ?? null,
           coworker_name: form.coworker_name,
           coworker_phone: form.coworker_phone,
-          message: form.message,
+          message,
           language,
+          swap: offer,
         }),
       });
       const data = await res.json();
@@ -232,14 +228,14 @@ export default function NewCoverPage() {
     );
   }
 
-  const canSend = !!(shift && form.coworker_name.trim() && form.coworker_phone.trim() && form.message.trim());
+  const canSend = !!(shift && form.coworker_name.trim() && form.coworker_phone.trim() && message.trim() && (mode === "cover" || offer));
 
   return (
     <AppShell>
       <PageHeader
         back={clashWith ? `/calendar` : "/requests"}
-        title={<>Find someone <em>to cover</em></>}
-        subtitle="Send a coworker a link to say if they can take your shift."
+        title={<>Cover <em>or swap</em></>}
+        subtitle="Send a coworker a link to answer. Your boss approves it after that."
       />
 
       {shift && (
@@ -261,10 +257,13 @@ export default function NewCoverPage() {
                 type="button"
                 className={`${styles.chip} ${form.coworker_name === s.name ? styles.chipActive : ""}`}
                 aria-pressed={form.coworker_name === s.name}
-                onClick={() => pickName(s.name)}
+                onClick={() => setName(s.name)}
               >
                 {s.name}
-                <span className={styles.chipNote}> · {s.note}</span>
+                <span className={styles.chipNote}>
+                  {" "}
+                  · {s.note} · {s.on_app ? "On BolehOff" : "Ask by WhatsApp"}
+                </span>
               </button>
             ))}
           </div>
@@ -277,7 +276,7 @@ export default function NewCoverPage() {
           label="Coworker's name"
           placeholder="e.g. Carmen"
           value={form.coworker_name}
-          onChange={(e) => setNameAndMaybeRebuild(e.target.value)}
+          onChange={(e) => setName(e.target.value)}
         />
         <TextInput
           label="Their WhatsApp number"
@@ -287,38 +286,99 @@ export default function NewCoverPage() {
           value={form.coworker_phone}
           onChange={(e) => setForm({ ...form, coworker_phone: e.target.value })}
         />
+        <p className={styles.meta} style={{ margin: "4px 0 8px" }}>What are you offering?</p>
+        <Segmented<"cover" | "swap">
+          label="Cover or swap"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "cover", label: "Just cover me" },
+            { value: "swap", label: "Swap shifts" },
+          ]}
+        />
+        {mode === "swap" && (
+          <div style={{ marginBottom: 14 }}>
+            <p className={styles.meta} style={{ margin: "0 0 8px" }}>
+              I&apos;ll take one of {form.coworker_name.trim() || "their"}
+              {form.coworker_name.trim() ? "'s" : ""} shifts in return:
+            </p>
+            {theirShifts.length > 0 && (
+              <div className={styles.chips}>
+                {theirShifts.map((s) => {
+                  const active = !otherShift && sameShift(s, swap);
+                  return (
+                    <button
+                      key={`${s.date}${s.start_time}${s.end_time}`}
+                      type="button"
+                      className={`${styles.chip} ${active ? styles.chipActive : ""}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setOtherShift(false);
+                        setSwap(s);
+                      }}
+                    >
+                      {shiftText(s)}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  className={`${styles.chip} ${otherShift ? styles.chipActive : ""}`}
+                  aria-pressed={otherShift}
+                  onClick={() => {
+                    setOtherShift(true);
+                    setSwap(NO_SWAP);
+                  }}
+                >
+                  Another shift
+                </button>
+              </div>
+            )}
+            {(otherShift || theirShifts.length === 0) && (
+              <div style={{ marginTop: 10 }}>
+                <DayPicker
+                  label="Day of their shift"
+                  token={session.access_token}
+                  value={swap.date}
+                  min={mytTodayIso()}
+                  onChange={(date) => setSwap((s) => ({ ...s, date }))}
+                />
+                <div className={styles.timeRow}>
+                  <TextInput
+                    label="Starts"
+                    type="time"
+                    value={swap.start_time}
+                    onChange={(e) => setSwap((s) => ({ ...s, start_time: e.target.value }))}
+                  />
+                  <TextInput
+                    label="Ends"
+                    type="time"
+                    value={swap.end_time}
+                    onChange={(e) => setSwap((s) => ({ ...s, end_time: e.target.value }))}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <p className={styles.meta} style={{ margin: "4px 0 8px" }}>Write it in</p>
         <Segmented<RequestLanguage>
           label="Message language"
           value={language}
-          onChange={(lang) => {
-            setLanguage(lang);
-            // Don't overwrite a message the student edited by hand;
-            // "Reset message" rebuilds it on purpose.
-            if (!messageEdited) rebuildMessage(lang, form.coworker_name);
-          }}
+          onChange={setLanguage}
           options={LANGUAGES}
         />
         <TextArea
           label="Message"
           rows={6}
-          value={form.message}
-          onChange={(e) => {
-            setMessageEdited(true);
-            setForm({ ...form, message: e.target.value });
-          }}
+          value={message}
+          onChange={(e) => setEditedMessage(e.target.value)}
           hint="A link for them to answer with one tap is added automatically."
         />
-        {messageEdited && (
-        <Button
-          variant="link"
-          size="sm"
-          block
-          icon="refresh"
-          onClick={() => rebuildMessage(language, form.coworker_name)}
-        >
-          Reset message
-        </Button>
+        {editedMessage !== null && (
+          <Button variant="link" size="sm" block icon="refresh" onClick={() => setEditedMessage(null)}>
+            Reset message
+          </Button>
         )}
         {error && <Alert tone="error">{error}</Alert>}
         <Button variant="brand" icon="whatsapp" onClick={sendViaWhatsApp} loading={sending} disabled={!canSend}>

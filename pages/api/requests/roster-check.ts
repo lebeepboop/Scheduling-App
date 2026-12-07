@@ -17,7 +17,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const [requestsRes, shiftsRes] = await Promise.all([
     auth.client
       .from("requests")
-      .select("id, status, request_date, shift_event_id, responded_at, boss_name")
+      .select("id, status, request_date, shift_event_id, responded_at, roster_moved_at, boss_name")
       .in("status", ["approved", "pending", "rejected"]),
     auth.client
       .from("events")

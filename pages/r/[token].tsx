@@ -14,6 +14,8 @@ import {
 } from "@/components/ui";
 import { formatMyDate, formatMyDateTime } from "@/lib/boss-side";
 import { formatRange } from "@/lib/dates";
+import type { SwapShift } from "@/lib/cover";
+import { supabaseBrowser } from "@/lib/supabase-browser";
 import { stripResponseLine } from "@/lib/message-text";
 import { PublicBrand } from "@/components/PublicBrand";
 import styles from "./boss.module.css";
@@ -43,6 +45,7 @@ interface CoverInfo {
   coworker_name: string;
   start_time: string;
   end_time: string;
+  swap: SwapShift | null;
 }
 
 type LoadState = "loading" | "ready" | "notfound" | "answered" | "done" | "error";
@@ -54,6 +57,8 @@ export default function BossResponsePage() {
   const [request, setRequest] = useState<BossRequest | null>(null);
   const [others, setOthers] = useState<OthersOff | null>(null);
   const [cover, setCover] = useState<CoverInfo | null>(null);
+  const [hasAccount, setHasAccount] = useState(false);
+  const [rosterMoved, setRosterMoved] = useState(false);
   const [state, setState] = useState<LoadState>("loading");
   // True when the boss answered on THIS page load ("just now"), false when
   // the request was already answered before they opened the link.
@@ -79,6 +84,7 @@ export default function BossResponsePage() {
         setRequest(data.request);
         setOthers(data.othersOff ?? { count: 0, names: [] });
         setCover(data.cover ?? null);
+        setHasAccount(!!data.boss_has_account);
         setJustAnswered(false);
         setState(data.request.status !== "pending" ? "answered" : "ready");
       } catch {
@@ -103,9 +109,17 @@ export default function BossResponsePage() {
     setBusy(true);
     setError(null);
     try {
+      // Signed in as the boss on this phone? Then the roster changes too.
+      const signedIn = await supabaseBrowser()
+        .auth.getSession()
+        .then(({ data }) => data.session?.access_token)
+        .catch(() => undefined);
       const res = await fetch(`/api/requests/by-token/${encodeURIComponent(token)}`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(signedIn ? { Authorization: `Bearer ${signedIn}` } : {}),
+        },
         body: JSON.stringify({ decision, note: withNote || undefined }),
       });
       const data = await res.json();
@@ -130,6 +144,7 @@ export default function BossResponsePage() {
             }
           : r,
       );
+      setRosterMoved(!!data.request?.roster_moved);
       setJustAnswered(true);
       setState("done");
     } catch (e) {
@@ -194,7 +209,14 @@ export default function BossResponsePage() {
 
           {cover && state === "ready" && (
             <Alert tone="info">
-              {cover.coworker_name} can cover this shift ({formatRange(cover.start_time, cover.end_time)})
+              {cover.coworker_name} can cover this shift ({formatRange(cover.start_time, cover.end_time)}).
+              {cover.swap && (
+                <>
+                  {" "}
+                  It&apos;s a swap: {request.studentName} works {cover.coworker_name}&apos;s shift on{" "}
+                  {formatMyDate(cover.swap.date)}, {formatRange(cover.swap.start_time, cover.swap.end_time)}.
+                </>
+              )}
             </Alert>
           )}
 
@@ -212,6 +234,13 @@ export default function BossResponsePage() {
               }
             >
               {request.boss_note ? <>Your note: “{request.boss_note}”</> : <>Your answer has been saved. Thank you!</>}
+              {request.status === "approved" && cover && rosterMoved && <p>Your roster is updated.</p>}
+              {request.status === "approved" && cover && hasAccount && !rosterMoved && (
+                <p>
+                  If this shift is on your BolehOff roster, open <a href="/boss">your boss page</a> to check it and update
+                  the names.
+                </p>
+              )}
               {!justAnswered && request.responded_at && (
                 <p className={ui.muted}>Answered {formatMyDateTime(request.responded_at)}</p>
               )}

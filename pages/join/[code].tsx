@@ -31,12 +31,14 @@ export default function JoinPage() {
   const [staffName, setStaffName] = useState("");
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
-  const [joined, setJoined] = useState<{ name: string } | null>(null);
+  const [joined, setJoined] = useState<{ name: string; shifts: number } | null>(null);
 
   // Look up the workplace name once the router has the code.
   useEffect(() => {
     if (!router.isReady) return;
     supabaseBrowser().auth.getSession().then(({ data }) => setSession(data.session));
+    // A coworker invited from a cover link already has a name on the roster.
+    if (typeof router.query.name === "string") setStaffName(router.query.name.slice(0, 80));
     if (!code) {
       setBadLink(true);
       setReady(true);
@@ -50,7 +52,7 @@ export default function JoinPage() {
       })
       .catch(() => setBadLink(true))
       .finally(() => setReady(true));
-  }, [router.isReady, code]);
+  }, [router.isReady, router.query.name, code]);
 
   async function submitAuth(signUp: boolean) {
     setAuthError(null);
@@ -81,7 +83,7 @@ export default function JoinPage() {
           // Come back to THIS join link after the confirmation email.
           emailRedirectTo:
             typeof window !== "undefined" && code
-              ? `${window.location.origin}/join/${encodeURIComponent(code)}`
+              ? `${window.location.origin}${router.asPath}`
               : undefined,
         }
       : undefined;
@@ -128,7 +130,7 @@ export default function JoinPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Join failed");
-      setJoined({ name: data.workplace?.name ?? workplaceName ?? "the workplace" });
+      setJoined({ name: data.workplace?.name ?? workplaceName ?? "the workplace", shifts: data.shifts_added ?? 0 });
     } catch (e: any) {
       setJoinError(e.message);
     } finally {
@@ -136,13 +138,14 @@ export default function JoinPage() {
     }
   }
 
-  // After joining, the student continues to My Requests.
+  // After joining, the student continues to their shifts, or My Requests.
+  const nextPage = joined && joined.shifts > 0 ? "/calendar" : "/requests";
   useEffect(() => {
     if (joined) {
-      const t = window.setTimeout(() => router.replace("/requests"), 2500);
+      const t = window.setTimeout(() => router.replace(nextPage), 2500);
       return () => window.clearTimeout(t);
     }
-  }, [joined, router]);
+  }, [joined, nextPage, router]);
 
   if (!ready) {
     return (
@@ -178,9 +181,11 @@ export default function JoinPage() {
 
       {joined ? (
         <Alert tone="success" title={`You joined ${joined.name}`}>
-          You can now ask for time off and it goes straight to your boss. Taking you to your requests…
+          {joined.shifts > 0
+            ? `We added your ${joined.shifts} upcoming shift${joined.shifts === 1 ? "" : "s"} to your calendar. Taking you there…`
+            : "You can now ask for time off and it goes straight to your boss. Taking you to your requests…"}
           <div style={{ marginTop: 8 }}>
-            <Button size="sm" href="/requests">
+            <Button size="sm" href={nextPage}>
               Go now
             </Button>
           </div>
@@ -248,6 +253,7 @@ export default function JoinPage() {
               <TextInput
                 label="Name on the roster"
                 placeholder="e.g. NUR AINA"
+                hint="Type it the way your boss writes it, so your shifts find you."
                 value={staffName}
                 maxLength={80}
                 onChange={(e) => setStaffName(e.target.value)}

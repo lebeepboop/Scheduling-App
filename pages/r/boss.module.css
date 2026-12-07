@@ -62,3 +62,18 @@
   border-bottom: 1px solid var(--border);
 }
 .summaryRow:last-child { border-bottom: none; }
+
+/* A plain link: Next would try to open the file as a page. */
+.calendarLink {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-pill);
+  background: var(--text);
+  color: var(--text-on-light);
+  font-weight: 600;
+  text-decoration: none;
+}

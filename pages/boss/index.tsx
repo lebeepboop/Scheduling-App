@@ -5,6 +5,7 @@ import { supabaseBrowser } from "@/lib/supabase-browser";
 import { normalizeMyPhone } from "@/lib/whatsapp";
 import { formatMyDate } from "@/lib/boss-side";
 import { formatRange } from "@/lib/dates";
+import type { SwapShift } from "@/lib/cover";
 import { Alert, AppShell, Button, Card, EmptyState, ErrorState, Loading, PageHeader, Skeleton, TextArea, TextInput, ui } from "@/components/ui";
 import { BossShell } from "@/components/BossShell";
 
@@ -21,7 +22,20 @@ interface BossRequest {
   boss_note: string | null;
   responded_at: string | null;
   othersOff: string[];
-  cover: { coworker_name: string; start_time: string; end_time: string } | null;
+  cover: {
+    coworker_name: string;
+    start_time: string;
+    end_time: string;
+    swap: SwapShift | null;
+    /** Still under the student's name on the published roster. */
+    on_roster: boolean;
+  } | null;
+}
+
+function swapText(r: BossRequest): string | null {
+  const swap = r.cover?.swap;
+  if (!swap) return null;
+  return `It's a swap: ${r.studentName} works ${r.cover!.coworker_name}'s shift on ${formatMyDate(swap.date)}, ${formatRange(swap.start_time, swap.end_time)}.`;
 }
 
 interface OffDay {
@@ -45,6 +59,7 @@ export default function BossHomePage() {
 
   const [workplace, setWorkplace] = useState<Workplace | null>(null);
   const [pending, setPending] = useState<BossRequest[]>([]);
+  const [rosterToUpdate, setRosterToUpdate] = useState<BossRequest[]>([]);
   const [offNext14, setOffNext14] = useState<OffDay[]>([]);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -57,6 +72,8 @@ export default function BossHomePage() {
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [decisionError, setDecisionError] = useState<string | null>(null);
+  // Approving would break the roster: say why, on that request's card.
+  const [problem, setProblem] = useState<{ id: string; message: string; canSkip: boolean } | null>(null);
 
   useEffect(() => {
     supabaseBrowser().auth.getSession().then(({ data }) => {
@@ -88,6 +105,7 @@ export default function BossHomePage() {
         const data2 = await res2.json();
         if (!res2.ok) throw new Error(data2.error ?? "Failed to load requests");
         setPending(data2.pending ?? []);
+        setRosterToUpdate(data2.rosterToUpdate ?? []);
         setOffNext14(data2.offNext14 ?? []);
       }
       setState("ready");
@@ -136,10 +154,11 @@ export default function BossHomePage() {
     }
   }
 
-  async function decide(requestId: string, decision: "approved" | "rejected", withNote?: string) {
+  async function decide(requestId: string, decision: "approved" | "rejected" | "move", withNote?: string, move = true) {
     if (!session || decidingId) return;
     setDecidingId(requestId);
     setDecisionError(null);
+    setProblem(null);
     try {
       const res = await fetch("/api/boss/requests", {
         method: "POST",
@@ -147,7 +166,7 @@ export default function BossHomePage() {
           "content-type": "application/json",
           Authorization: `Bearer ${session.access_token}`,
         },
-        body: JSON.stringify({ request_id: requestId, decision, note: withNote || undefined }),
+        body: JSON.stringify({ request_id: requestId, decision, move, note: withNote || undefined }),
       });
       const data = await res.json();
       if (res.status === 409) {
@@ -155,6 +174,10 @@ export default function BossHomePage() {
         // Reload the list and say so — not a scary error.
         await load();
         setDecisionError("This request was already answered.");
+        return;
+      }
+      if (res.status === 422) {
+        setProblem({ id: requestId, message: data.error, canSkip: !!data.can_skip_roster });
         return;
       }
       if (!res.ok) throw new Error(data.error ?? "Decision failed");
@@ -221,6 +244,19 @@ export default function BossHomePage() {
         <>
           {decisionError && <Alert tone="error">{decisionError}</Alert>}
 
+          {rosterToUpdate.map((r) => (
+            <Card key={r.id} title="Update your roster?">
+              <p style={{ margin: "0 0 10px" }}>
+                This is approved, but your roster still has {r.studentName} on {formatMyDate(r.request_date)},{" "}
+                {formatRange(r.cover!.start_time, r.cover!.end_time)}. {r.cover!.coworker_name} is covering. {swapText(r)}
+              </p>
+              {problem?.id === r.id && <Alert tone="warning">{problem.message} Change it on the Roster page instead.</Alert>}
+              <Button variant="brand" icon="check" loading={decidingId === r.id} onClick={() => decide(r.id, "move")}>
+                Update roster
+              </Button>
+            </Card>
+          ))}
+
           {pending.length === 0 ? (
             <EmptyState
               icon="inbox"
@@ -241,7 +277,20 @@ export default function BossHomePage() {
                 )}
                 {r.cover && (
                   <Alert tone="info">
-                    {r.cover.coworker_name} can cover this shift ({formatRange(r.cover.start_time, r.cover.end_time)})
+                    {r.cover.coworker_name} can cover this shift ({formatRange(r.cover.start_time, r.cover.end_time)}).{" "}
+                    {swapText(r)} {r.cover.on_roster && "Approving updates your roster."}
+                  </Alert>
+                )}
+                {problem?.id === r.id && (
+                  <Alert tone="warning" title="Your roster needs a look">
+                    {problem.message} Nothing has been saved yet.
+                    {problem.canSkip && (
+                      <div style={{ marginTop: 8 }}>
+                        <Button size="sm" variant="ghost" loading={decidingId === r.id} onClick={() => decide(r.id, "approved", undefined, false)}>
+                          Approve without changing it
+                        </Button>
+                      </div>
+                    )}
                   </Alert>
                 )}
                 {noteFor === r.id ? (

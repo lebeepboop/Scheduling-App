@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { addDaysIso } from "./dates";
 import { requestDateSchema, REQUEST_LANGUAGES } from "./request-schema";
 
 // Shared validation for the cover feature (Module 3 extension).
@@ -19,6 +20,16 @@ export const coverCreateSchema = z.object({
     .max(20, "WhatsApp number looks too long"),
   message: z.string().trim().min(1, "Message is required").max(2000),
   language: z.enum(REQUEST_LANGUAGES).default("en"),
+  // Optional swap: the coworker's shift the student takes in return.
+  swap: z
+    .object({
+      date: requestDateSchema.refine((d) => addDaysIso(d, 0) === d, "That date doesn't exist"),
+      start_time: time,
+      end_time: time, // earlier than start_time = ends the next day
+      location: z.string().trim().max(200).nullish(),
+    })
+    .refine((s) => s.start_time.slice(0, 5) !== s.end_time.slice(0, 5), "End time can't equal start time")
+    .nullish(),
 });
 
 export type CoverCreateInput = z.infer<typeof coverCreateSchema>;

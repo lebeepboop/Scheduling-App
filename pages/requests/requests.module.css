@@ -47,6 +47,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-bottom: 12px;
 }
 .chip {
   padding: 8px 16px;
@@ -64,3 +65,9 @@
 .chip:hover { background: var(--surface-2); }
 .chipActive,
 .chipActive:hover { background: var(--text); color: var(--text-on-light); border-color: var(--text); }
+
+.timeRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}

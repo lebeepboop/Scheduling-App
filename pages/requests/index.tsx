@@ -4,7 +4,7 @@ import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { formatMonth, formatMyDate } from "@/lib/boss-side";
 import { formatRange, mytTodayIso } from "@/lib/dates";
-import { coverConfirmedMessage } from "@/lib/cover";
+import { coverConfirmedMessage, swapOf, type ReturnColumns } from "@/lib/cover";
 import { buildWaUrl } from "@/lib/whatsapp";
 import { isDismissed, dismiss } from "@/lib/dismissed";
 import type { RosterReminder } from "@/lib/roster-reminder";
@@ -51,7 +51,7 @@ interface Membership {
   joined_at?: string;
 }
 
-interface CoverRow {
+interface CoverRow extends ReturnColumns {
   id: string;
   shift_event_id: string | null;
   clash_event_id: string | null;
@@ -267,9 +267,10 @@ export default function MyRequestsPage() {
       />
 
       {covers && covers.length > 0 && (
-        <Card title="Cover">
+        <Card title="Cover and swaps">
           {covers.map((c) => {
             const usedBy = requests.find((r) => r.cover_id === c.id);
+            const swap = swapOf(c);
             const shiftPassed = c.shift_date < mytTodayIso();
             // Hide "Ask boss" once a pending/approved request uses this cover
             // or the shift date has passed; show what happened instead.
@@ -282,16 +283,25 @@ export default function MyRequestsPage() {
                     ? "Boss said no"
                     : null;
             return (
-              <div key={c.id} className={styles.cardTop} style={{ borderBottom: "1px solid var(--border)", padding: "10px 0" }}>
-                <span className={styles.date}>
+              <div key={c.id} style={{ borderBottom: "1px solid var(--border)", padding: "10px 0" }}>
+                <span className={styles.date} style={{ display: "block" }}>
                   {formatMyDate(c.shift_date)} · {formatRange(c.start_time, c.end_time)} — {c.coworker_name}
+                  {swap && (
+                    <span className={styles.meta} style={{ display: "block" }}>
+                      Swap: you take {formatMyDate(swap.date)}, {formatRange(swap.start_time, swap.end_time)}
+                    </span>
+                  )}
                 </span>
                 <span className={styles.meta}>
                   {usage ??
                     (c.status === "accepted"
-                      ? "Can cover"
+                      ? swap
+                        ? "Said yes"
+                        : "Can cover"
                       : c.status === "declined"
-                        ? "Can't cover"
+                        ? swap
+                          ? "Said no"
+                          : "Can't cover"
                         : "Waiting for an answer")}
                 </span>
                 {c.status === "accepted" && c.shift_event_id && !usage && !shiftPassed && (
@@ -428,11 +438,13 @@ export default function MyRequestsPage() {
                 const cover = (covers ?? []).find((c) => c.id === r.cover_id);
                 if (!cover) return null;
                 if (isDismissed(`cover-told:${r.id}`) || coverTold.includes(r.id)) return null;
+                const swap = swapOf(cover);
                 const message = coverConfirmedMessage(
                   cover.language,
                   cover.coworker_name,
                   formatMyDate(cover.shift_date),
                   formatRange(cover.start_time, cover.end_time),
+                  swap && { dateFormatted: formatMyDate(swap.date), timeRange: formatRange(swap.start_time, swap.end_time) },
                 );
                 return (
                   <Button

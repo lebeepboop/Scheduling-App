@@ -513,7 +513,8 @@ textarea.control { min-height: 110px; resize: vertical; }
 .eventItem:last-child { border-bottom: none; }
 .eventTime {
   flex: none;
-  width: 56px;
+  width: 60px;
+  white-space: nowrap;
   display: flex;
   flex-direction: column;
   font-size: 0.82rem;

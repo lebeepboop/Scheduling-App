@@ -1,0 +1,108 @@
+.calendar {
+  margin-bottom: 18px;
+  padding: 10px 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 4px 8px;
+}
+.nav button:disabled { opacity: 0.3; cursor: default; }
+.month {
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  font-weight: 500;
+}
+
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+.week + .week { margin-top: 2px; }
+.weekday {
+  padding-bottom: 4px;
+  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.busy { opacity: 0.6; }
+
+.day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  min-height: 62px;
+  padding: 3px 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.day:hover { background: var(--surface-2); }
+.day:disabled { opacity: 0.35; cursor: default; background: transparent; }
+.other { color: var(--text-3); }
+.other .chip { opacity: 0.6; }
+.selected,
+.selected:hover { background: var(--surface-3); border-color: var(--text); }
+.number {
+  align-self: center;
+  min-width: 22px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  font-size: 0.82rem;
+  line-height: 22px;
+  text-align: center;
+}
+.today .number { background: var(--accent); color: var(--text-on-light); font-weight: 700; }
+
+.chip {
+  overflow: hidden;
+  padding: 0 1px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 0.62rem;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
+  white-space: nowrap;
+}
+.chipClass { border-color: var(--class); color: var(--class); }
+.chipShift { background: var(--shift); color: var(--text-on-light); }
+.more { font-size: 0.62rem; line-height: 12px; text-align: center; color: var(--text-2); }
+
+.clash,
+.clashInline {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--danger);
+  color: var(--text-on-light);
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 14px;
+  text-align: center;
+}
+.clash { position: absolute; top: 1px; right: 1px; }
+.clashInline { display: inline-block; }
+
+.key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 4px 0;
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+.key .chip { padding: 1px 8px; font-size: 0.7rem; }
+.keyClash { display: inline-flex; align-items: center; gap: 4px; }

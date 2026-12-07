@@ -5,6 +5,9 @@ import { supabaseBrowser } from "@/lib/supabase-browser";
 import { normalizeMyPhone } from "@/lib/whatsapp";
 import { addDaysIso, formatRange, mytTodayIso } from "@/lib/dates";
 import { formatMyDate } from "@/lib/boss-side";
+import { swapOf, type ReturnColumns, type SwapShift } from "@/lib/cover";
+import { shiftRangesOverlap } from "@/lib/clash";
+import { DayPicker } from "@/components/DayPicker";
 import { manualRequestMessage } from "@/lib/manual-templates";
 import { calendarNextUrl } from "@/lib/safe-path";
 import { MessageReady } from "@/components/MessageReady";
@@ -21,6 +24,9 @@ const LANGUAGES: { value: RequestLanguage; label: string }[] = [
   { value: "bm", label: "BM" },
   { value: "manglish", label: "Manglish" },
 ];
+
+const clashReason = (c: Event) =>
+  `My class "${c.title}" (${formatRange(c.start_time, c.end_time)}) clashes with this shift`;
 
 interface Membership {
   workplace_id: string;
@@ -40,7 +46,7 @@ export default function NewRequestPage() {
 
   const [shift, setShift] = useState<Event | null>(null);
   const [clashEvent, setClashEvent] = useState<Event | null>(null);
-  const [cover, setCover] = useState<{ coworker_name: string; shift_date: string } | null>(null);
+  const [cover, setCover] = useState<{ coworker_name: string; swap: SwapShift | null } | null>(null);
   const [form, setForm] = useState({
     request_date: "",
     reason: "",
@@ -48,6 +54,7 @@ export default function NewRequestPage() {
     boss_phone: "",
   });
   const [language, setLanguage] = useState<RequestLanguage>("en");
+  const [prefilled, setPrefilled] = useState(false);
   const [draft, setDraft] = useState("");
   const [state, setState] = useState<"form" | "review">("form");
   const [busy, setBusy] = useState(false);
@@ -103,15 +110,11 @@ export default function NewRequestPage() {
         if (clashWith) {
           const c = (data.events as Event[]).find((e) => e.id === clashWith) ?? null;
           setClashEvent(c);
-          if (found && c) {
-            setForm((f) => ({
-              ...f,
-              reason: `My class "${c.title}" (${formatRange(c.start_time, c.end_time)}) clashes with this shift`,
-            }));
-          }
+          if (found && c) setForm((f) => ({ ...f, reason: clashReason(c) }));
         }
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(e.message))
+      .finally(() => setPrefilled(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
 
@@ -124,14 +127,39 @@ export default function NewRequestPage() {
       .then(async (res) => {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error ?? "Failed to load covers");
-        const found = (data.covers as Array<{ id: string; coworker_name: string; shift_date: string; status: string }>).find(
+        const found = (data.covers as Array<{ id: string; coworker_name: string; status: string } & ReturnColumns>).find(
           (c) => c.id === coverId,
         );
-        if (found && found.status === "accepted") setCover({ coworker_name: found.coworker_name, shift_date: found.shift_date });
+        if (found && found.status === "accepted") {
+          setCover({ coworker_name: found.coworker_name, swap: swapOf(found) });
+        };
       })
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, coverId]);
+
+  // Tapping a day picks the shift on it straight away. With two shifts that
+  // day the student taps the right one.
+  function pickDay(date: string, dayEvents: Event[]) {
+    const shifts = dayEvents.filter((e) => e.kind === "shift");
+    setForm((f) => ({ ...f, request_date: date }));
+    pickShift(shifts.length === 1 ? shifts[0] : null, dayEvents);
+  }
+
+  function pickShift(next: Event | null, dayEvents: Event[]) {
+    const clash = next ? (dayEvents.find((e) => e.kind === "class" && shiftRangesOverlap(e, next)) ?? null) : null;
+    setShift(next);
+    setClashEvent(clash);
+    // Fill in the reason, but never over something the student typed.
+    setForm((f) => {
+      const ours = !f.reason || (clashEvent && f.reason === clashReason(clashEvent));
+      return ours ? { ...f, reason: clash ? clashReason(clash) : "" } : f;
+    });
+  }
+
+  const swapText = cover?.swap
+    ? `${formatMyDate(cover.swap.date)}, ${formatRange(cover.swap.start_time, cover.swap.end_time)}`
+    : null;
 
   function shiftDescription(e: Event): string {
     return `${e.title} on ${e.date}, ${formatRange(e.start_time, e.end_time)}${e.location ? ` at ${e.location}` : ""}`;
@@ -155,7 +183,9 @@ export default function NewRequestPage() {
           language,
           shift_description: shift ? shiftDescription(shift) : undefined,
           clash_description: clashEvent ? shiftDescription(clashEvent) : undefined,
-          cover_description: cover ? `${cover.coworker_name} has agreed to cover this shift` : undefined,
+          cover_description: cover
+            ? `${cover.coworker_name} has agreed to cover this shift${swapText ? `, and in return I will work ${cover.coworker_name}'s shift on ${swapText}` : ""}`
+            : undefined,
         }),
       });
       const data = await res.json();
@@ -179,6 +209,7 @@ export default function NewRequestPage() {
         reason: form.reason,
         bossName: form.boss_name,
         coverName: cover?.coworker_name ?? null,
+        swapText,
       }),
     );
     setState("review");
@@ -275,7 +306,9 @@ export default function NewRequestPage() {
         }
       />
 
-      {shift && state === "form" && (
+      {/* Only when opened for one shift: tapping a day must not push the
+          calendar down under the finger. */}
+      {shift && shift.id === eventId && state === "form" && (
         <div className={styles.context}>
           <Icon name="briefcase" size={18} />
           <span>
@@ -291,14 +324,11 @@ export default function NewRequestPage() {
       )}
 
       {cover && state === "form" && (
-        <Alert tone="info">{cover.coworker_name} can cover this shift — ILMU will mention it in your message.</Alert>
+        <Alert tone="info">
+          {cover.coworker_name} can cover this shift
+          {swapText && `, and you take their shift on ${swapText}`}. ILMU will mention it in your message.
+        </Alert>
       )}
-      {shift && state === "form" && !coverId && (
-        <Button variant="ghost" size="sm" block icon="user" href={`/cover/new?eventId=${shift.id}${clashWith ? `&clashWith=${clashWith}` : ""}`}>
-          Find someone to cover
-        </Button>
-      )}
-
       {memberships.length > 0 && state === "form" && (
         <Card>
           <p className={styles.meta} style={{ margin: "0 0 8px" }}>Send this request to</p>
@@ -346,12 +376,31 @@ export default function NewRequestPage() {
 
       {state === "form" && (
         <Card>
-          <TextInput
-            label="Date you need off"
-            type="date"
-            value={form.request_date}
-            onChange={(e) => setForm({ ...form, request_date: e.target.value })}
-          />
+          {/* A cover is for one shift, so its date can't change here. */}
+          {(!eventId || prefilled) && !(coverId && shift) && (
+            <DayPicker
+              label="Date you need off"
+              token={session.access_token}
+              value={form.request_date}
+              min={mytTodayIso()}
+              onChange={pickDay}
+              trailing={(e, dayEvents) =>
+                e.kind === "shift" &&
+                (shift?.id === e.id ? (
+                  <span className={styles.meta}>Picked</span>
+                ) : (
+                  <Button size="sm" variant="ghost" onClick={() => pickShift(e, dayEvents)}>
+                    Pick
+                  </Button>
+                ))
+              }
+            />
+          )}
+          {shift && !coverId && (
+            <Button variant="ghost" size="sm" block icon="user" style={{ marginBottom: 14 }} href={`/cover/new?eventId=${shift.id}${clashEvent ? `&clashWith=${clashEvent.id}` : ""}`}>
+              Find someone to cover or swap
+            </Button>
+          )}
           <TextArea
             label="Reason"
             placeholder="e.g. Replacement class at that time"

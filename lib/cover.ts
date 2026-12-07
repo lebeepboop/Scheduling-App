@@ -26,7 +26,7 @@ export interface CoverSuggestion {
 }
 
 export const NO_ROSTER_NOTE = "We don't have a roster for this day, so check with them";
-const NOT_ON_ROSTER_NOTE = "Not on the roster at that time";
+export const NOT_ON_ROSTER_NOTE = "Not on the roster at that time";
 const WINDOW_DAYS = 31;
 
 // Suggest coworkers to cover a shift. Candidates are names appearing in the
@@ -160,6 +160,32 @@ export function coverValidForRequest(
   );
 }
 
+/** The return_* columns of cover_requests, set only for a swap. */
+export interface ReturnColumns {
+  return_date?: string | null;
+  return_start_time?: string | null;
+  return_end_time?: string | null;
+  return_location?: string | null;
+}
+
+export interface SwapShift {
+  date: string;
+  start_time: string;
+  end_time: string;
+  location: string | null;
+}
+
+/** The coworker's shift the student takes in return, or null (cover only). */
+export function swapOf(c: ReturnColumns): SwapShift | null {
+  if (!c.return_date || !c.return_start_time || !c.return_end_time) return null;
+  return {
+    date: c.return_date,
+    start_time: c.return_start_time,
+    end_time: c.return_end_time,
+    location: c.return_location ?? null,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Message templates                                                   */
 /* ------------------------------------------------------------------ */
@@ -172,8 +198,20 @@ export function coverMessage(
   dateFormatted: string,
   timeRange: string,
   location: string | null | undefined,
+  /** The coworker's shift the student offers to take, already formatted. */
+  swap?: { dateFormatted: string; timeRange: string } | null,
 ): string {
   const at = location ? ` at ${location}` : "";
+  if (swap) {
+    const theirs = `${swap.dateFormatted}, ${swap.timeRange}`;
+    if (lang === "bm") {
+      return `Hai ${coworkerName}! Boleh tukar shift? Awak ambil shift saya pada ${dateFormatted}, ${timeRange}${at}, dan saya ambil shift awak pada ${theirs}. Sila buka pautan di bawah untuk bagitahu saya ya. Terima kasih!`;
+    }
+    if (lang === "manglish") {
+      return `Hi ${coworkerName}! Can swap shift? You take mine on ${dateFormatted}, ${timeRange}${at}, I take yours on ${theirs}. Tap the link below to let me know ya. Thanks!`;
+    }
+    return `Hi ${coworkerName}! Could we swap shifts? You'd take mine on ${dateFormatted}, ${timeRange}${at}, and I'd take yours on ${theirs}. Tap the link below to let me know. Thanks so much!`;
+  }
   if (lang === "bm") {
     return `Hai ${coworkerName}! Boleh cover shift saya pada ${dateFormatted}, ${timeRange}${at}? Saya tak boleh hadir hari tu. Sila buka pautan di bawah untuk bagitahu saya ya. Terima kasih!`;
   }
@@ -189,7 +227,18 @@ export function coverConfirmedMessage(
   coworkerName: string,
   dateFormatted: string,
   timeRange: string,
+  swap?: { dateFormatted: string; timeRange: string } | null,
 ): string {
+  if (swap) {
+    const theirs = `${swap.dateFormatted}, ${swap.timeRange}`;
+    if (lang === "bm") {
+      return `Hai ${coworkerName}! Boss dah luluskan pertukaran shift kita: awak kerja ${dateFormatted}, ${timeRange}, dan saya kerja ${theirs}. Terima kasih banyak!`;
+    }
+    if (lang === "manglish") {
+      return `Hi ${coworkerName}! Boss approved our swap: you work ${dateFormatted}, ${timeRange}, I work ${theirs}. Thanks a lot!`;
+    }
+    return `Hi ${coworkerName}! The boss approved our swap: you work ${dateFormatted}, ${timeRange}, and I work ${theirs}. Thanks so much!`;
+  }
   if (lang === "bm") {
     return `Hai ${coworkerName}! Boss dah luluskan — anda diluluskan untuk cover shift saya pada ${dateFormatted}, ${timeRange}. Terima kasih banyak!`;
   }

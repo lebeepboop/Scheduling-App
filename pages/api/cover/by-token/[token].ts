@@ -3,7 +3,10 @@ import { supabaseServer } from "@/lib/supabase-server";
 import { coverDecisionSchema } from "@/lib/cover-schema";
 import { mytTodayIso } from "@/lib/dates";
 import { nameOfAuthUser } from "@/lib/boss-side";
-import { coverValidForRequest, pickLinkedRequestStatus } from "@/lib/cover";
+import { pickLinkedRequestStatus, swapOf } from "@/lib/cover";
+import { buildIcs } from "@/lib/ics";
+import { appBaseUrl } from "@/lib/server-url";
+import { normalizeStaffName } from "@/lib/staff-name";
 
 // Public coworker endpoints — /c/<token>. Built like the boss page's API:
 // service role on the server only, generic 404 for unknown/expired tokens,
@@ -28,7 +31,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const db = supabaseServer();
   const { data: cover, error } = await db
     .from("cover_requests")
-    .select("id, user_id, shift_date, start_time, end_time, location, status, responded_at, token, created_at")
+    .select(
+      "id, user_id, shift_date, start_time, end_time, location, coworker_name, status, responded_at, return_date, return_start_time, return_end_time, return_location",
+    )
     .eq("token", token)
     .maybeSingle();
   if (error || !cover) return generic404(res);
@@ -50,13 +55,46 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   // match, approved wins, then pending, then rejected (lib/cover.ts).
   const { data: linkedRows } = await db
     .from("requests")
-    .select("status")
+    .select("status, workplace_id")
     .eq("cover_id", cover.id)
     .eq("user_id", cover.user_id)
     .eq("request_date", cover.shift_date);
   const linkedStatus = pickLinkedRequestStatus((linkedRows ?? []).map((r: { status: string }) => r.status));
 
+  const confirmed = cover.status === "accepted" && linkedStatus === "approved";
+
+  // GET ?format=ics: the confirmed shift as a calendar file, no account needed.
+  if (req.method === "GET" && req.query.format === "ics") {
+    if (!confirmed) return generic404(res);
+    const { value } = buildIcs([
+      { ...cover, kind: "shift", title: `Covering for ${studentName}`, date: cover.shift_date },
+    ]);
+    if (!value) return res.status(500).json({ error: "We couldn't make the calendar file" });
+    res.setHeader("Content-Type", "text/calendar; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="cover-shift.ics"');
+    return res.status(200).send(value);
+  }
+
   if (req.method === "GET") {
+    // Once the boss approved, a coworker who isn't on the team yet is invited
+    // to join under the name the shift is waiting for.
+    let join: { url: string; workplace: string } | null = null;
+    const workplaceId = (linkedRows ?? []).find((r: any) => r.status === "approved")?.workplace_id;
+    if (confirmed && workplaceId) {
+      const { data: member } = await db
+        .from("workplace_members")
+        .select("id")
+        .eq("workplace_id", workplaceId)
+        .eq("staff_name_norm", normalizeStaffName(cover.coworker_name))
+        .maybeSingle();
+      if (!member) {
+        const { data: wp } = await db.from("workplaces").select("name, join_code").eq("id", workplaceId).maybeSingle();
+        if (wp) {
+          const name = encodeURIComponent(cover.coworker_name);
+          join = { url: `${appBaseUrl()}/join/${encodeURIComponent(wp.join_code)}?name=${name}`, workplace: wp.name };
+        }
+      }
+    }
     return res.status(200).json({
       cover: {
         id: cover.id,
@@ -68,7 +106,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         responded_at: cover.responded_at,
         studentName,
         linked_request_status: linkedStatus,
+        swap: swapOf(cover),
       },
+      join,
     });
   }
 

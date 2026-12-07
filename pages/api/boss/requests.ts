@@ -4,9 +4,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, type AuthContext } from "@/lib/api-auth";
 import { supabaseServer } from "@/lib/supabase-server";
 import { requireWorkplaceOwner } from "@/lib/workplace-server";
-import { applyDecision } from "@/lib/boss-side";
+import { applyDecision, CoverProblem, moveCoveredShift } from "@/lib/boss-side";
 import { canDecideRequest } from "@/lib/workplace-rules";
-import { coverValidForRequest } from "@/lib/cover";
+import { coverValidForRequest, swapOf, type SwapShift } from "@/lib/cover";
 import { formatMyDate } from "@/lib/boss-side";
 import { addDaysIso, mytTodayIso } from "@/lib/dates";
 
@@ -23,7 +23,10 @@ import { addDaysIso, mytTodayIso } from "@/lib/dates";
 
 const decisionBodySchema = z.object({
   request_id: z.string().regex(/^[0-9a-f-]{36}$/i, "Valid request id is required"),
-  decision: z.enum(["approved", "rejected"]),
+  // "move" = already approved (by link), now change the roster too.
+  decision: z.enum(["approved", "rejected", "move"]),
+  // false = approve without changing the roster.
+  move: z.boolean().default(true),
   note: z.string().trim().max(500).optional(),
 });
 
@@ -74,13 +77,21 @@ export function createBossRequestsHandler(deps: BossRequestsHandlerDeps) {
         .maybeSingle();
       if (memberError) return res.status(500).json({ error: memberError.message });
       if (!member) return res.status(404).json({ error: "Request not found" });
-      if (!canDecideRequest(request.status)) {
+      const { decision, move, note } = parsed.data;
+      if (decision !== "move" && !canDecideRequest(request.status)) {
         return res.status(409).json({ error: "This request has already been answered" });
       }
       let updated;
       try {
-        updated = await applyDecision(db, request.id, parsed.data.decision, parsed.data.note);
+        if (decision === "move") {
+          const moved = await moveCoveredShift(db, request.id, workplace.owner_id);
+          return res.status(200).json({ roster_moved: moved });
+        }
+        updated = await applyDecision(db, request.id, decision, note, { ownerId: workplace.owner_id, move });
       } catch (e: any) {
+        if (e instanceof CoverProblem) {
+          return res.status(422).json({ error: e.message, can_skip_roster: e.canSkipRoster });
+        }
         return res.status(500).json({ error: e.message });
       }
       if (!updated) return res.status(409).json({ error: "This request has already been answered" });
@@ -123,13 +134,39 @@ export function createBossRequestsHandler(deps: BossRequestsHandlerDeps) {
 
     // Accepted cover per request (same rules as /r/<token>).
     const coverIds = [...new Set(allRows.map((r: { cover_id: string | null }) => r.cover_id).filter(Boolean))] as string[];
-    const coverByRequestId = new Map<string, { coworker_name: string; start_time: string; end_time: string }>();
+    const coverByRequestId = new Map<
+      string,
+      { coworker_name: string; start_time: string; end_time: string; swap: SwapShift | null; on_roster: boolean }
+    >();
     if (coverIds.length > 0) {
       const { data: covers, error: coversError } = await db
         .from("cover_requests")
-        .select("id, user_id, shift_date, start_time, end_time, coworker_name, status")
+        .select(
+          "id, user_id, shift_event_id, shift_date, start_time, end_time, coworker_name, status, return_date, return_start_time, return_end_time, return_location",
+        )
         .in("id", coverIds);
       if (coversError) return res.status(500).json({ error: coversError.message });
+      // A covered shift that is still linked to the roster hasn't moved yet.
+      const eventIds = (covers ?? []).map((c: any) => c.shift_event_id).filter(Boolean) as string[];
+      const onRoster = new Set<string>();
+      if (eventIds.length > 0) {
+        const { data: events, error: eventsError } = await db
+          .from("events")
+          .select("id, workplace_shift_id")
+          .in("id", eventIds);
+        if (eventsError) return res.status(500).json({ error: eventsError.message });
+        const linked = (events ?? []).filter((e: any) => e.workplace_shift_id);
+        if (linked.length > 0) {
+          const { data: shifts, error: shiftsError } = await db
+            .from("workplace_shifts")
+            .select("id")
+            .eq("workplace_id", workplace.id)
+            .in("id", linked.map((e: any) => e.workplace_shift_id));
+          if (shiftsError) return res.status(500).json({ error: shiftsError.message });
+          const here = new Set((shifts ?? []).map((s: any) => s.id));
+          for (const e of linked) if (here.has(e.workplace_shift_id)) onRoster.add(e.id);
+        }
+      }
       for (const row of allRows) {
         const c = (covers ?? []).find((cc: { id: string }) => cc.id === row.cover_id);
         if (!c) continue;
@@ -139,7 +176,13 @@ export function createBossRequestsHandler(deps: BossRequestsHandlerDeps) {
             { user_id: row.user_id, shift_event_id: row.shift_event_id, request_date: row.request_date },
           )
         ) {
-          coverByRequestId.set(row.id, { coworker_name: c.coworker_name, start_time: c.start_time, end_time: c.end_time });
+          coverByRequestId.set(row.id, {
+            coworker_name: c.coworker_name,
+            start_time: c.start_time,
+            end_time: c.end_time,
+            swap: swapOf(c),
+            on_roster: onRoster.has(c.shift_event_id),
+          });
         }
       }
     }
@@ -159,14 +202,17 @@ export function createBossRequestsHandler(deps: BossRequestsHandlerDeps) {
         othersOff: allRows
           .filter((o: any) => o.id !== row.id && o.request_date === row.request_date && o.status === "approved")
           .map((o: any) => studentNameOfStatic(namesById, o.user_id)),
-        cover: cover
-          ? { coworker_name: cover.coworker_name, start_time: cover.start_time, end_time: cover.end_time }
-          : null,
+        cover,
       };
     };
 
     const pending = allRows
       .filter((r: any) => r.status === "pending")
+      .map(shape);
+
+    // Approved by WhatsApp link, but the roster still shows the old name.
+    const rosterToUpdate = allRows
+      .filter((r: any) => r.status === "approved" && coverByRequestId.get(r.id)?.on_roster)
       .map(shape);
 
     // Approved days off in the next 14 days, grouped by date.
@@ -185,6 +231,7 @@ export function createBossRequestsHandler(deps: BossRequestsHandlerDeps) {
     return res.status(200).json({
       workplace: { id: workplace.id, name: workplace.name, boss_name: workplace.boss_name },
       pending,
+      rosterToUpdate,
       offNext14,
       today,
     });

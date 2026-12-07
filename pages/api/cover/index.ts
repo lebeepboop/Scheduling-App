@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/api-auth";
 import { coverCreateSchema } from "@/lib/cover-schema";
 import { normalizeMyPhone, buildWaUrl } from "@/lib/whatsapp";
 import { appBaseUrl } from "@/lib/server-url";
-import { formatRange, mytTodayIso } from "@/lib/dates";
+import { mytTodayIso } from "@/lib/dates";
 
 // GET  /api/cover — the signed-in student's cover asks, newest first.
 // POST /api/cover — save a cover ask for one of the student's own shifts and
@@ -55,6 +55,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).json({ error: "This shift has already passed" });
   }
 
+  if (input.swap && input.swap.date < mytTodayIso()) {
+    return res.status(400).json({ error: "The shift you'd take in return has already passed" });
+  }
+
   // Optional clash context: save it only if it is one of the student's own
   // classes. A bad id must never block the request.
   let clashEventId: string | null = null;
@@ -87,6 +91,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       message: input.message,
       language: input.language,
       token,
+      ...(input.swap
+        ? {
+            return_date: input.swap.date,
+            return_start_time: input.swap.start_time,
+            return_end_time: input.swap.end_time,
+            return_location: input.swap.location || null,
+          }
+        : {}),
     })
     .select()
     .single();

@@ -17,6 +17,8 @@ export interface CheckRequest {
   request_date: string;
   shift_event_id: string | null;
   responded_at: string | null; // ISO timestamp
+  /** Set once a coworker took this shift on the boss's roster. */
+  roster_moved_at?: string | null;
   boss_name: string;
 }
 
@@ -63,7 +65,9 @@ export function checkRoster(
 
   for (const R of byRequest) {
     if (R.status !== "approved") continue;
-    const respTime = timeOf(R.responded_at);
+    // Once the shift moved to a coworker, whatever is left that day (like a
+    // same-day swap) is a real shift: not off, and not forgotten either.
+    const respTime = timeOf(R.roster_moved_at ?? R.responded_at);
     if (isNaN(respTime)) continue;
     const dayShifts = shifts.filter((s) => s.date === R.request_date);
     // Shifts that already existed when the boss approved (approved-off
@@ -73,7 +77,7 @@ export function checkRoster(
     for (const S of dayShifts) {
       const isApprovedOff =
         S.id === R.shift_event_id ||
-        (R.shift_event_id === null && older.length === 1 && older[0].id === S.id);
+        (R.shift_event_id === null && !R.roster_moved_at && older.length === 1 && older[0].id === S.id);
       if (isApprovedOff) {
         approvedOff.add(S.id);
         continue;

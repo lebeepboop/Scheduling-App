@@ -172,11 +172,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(409).json({ error: "You are already in this workplace" });
     }
     const staffName = parsed.data.staff_name.trim();
-    const { error: insertError } = await db.from("workplace_members").insert({
-      workplace_id: workplace.id,
-      user_id: userId,
-      staff_name: staffName,
-      staff_name_norm: staffName.replace(/\s+/g, " ").toLowerCase(),
+    // Also collects the upcoming shifts already published under this name.
+    const { data: shiftsAdded, error: insertError } = await db.rpc("join_workplace", {
+      p_workplace_id: workplace.id,
+      p_user_id: userId,
+      p_staff_name: staffName,
     });
     if (insertError) {
       // unique (workplace_id, staff_name_norm): someone already uses that name
@@ -185,7 +185,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
       return res.status(500).json({ error: insertError.message });
     }
-    return res.status(201).json({ ok: true, workplace: { id: workplace.id, name: workplace.name } });
+    return res.status(201).json({
+      ok: true,
+      workplace: { id: workplace.id, name: workplace.name },
+      shifts_added: shiftsAdded ?? 0,
+    });
   }
 
   // Leave a workplace (students do this themselves).

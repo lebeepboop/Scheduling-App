@@ -16,6 +16,18 @@ export interface Workplace {
   join_code: string;
 }
 
+const PAGE = 1000; // Supabase returns at most 1000 rows per query
+
+export async function allRows(query: (from: number, to: number) => PromiseLike<{ data: any; error: any }>): Promise<any[]> {
+  const rows: any[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await query(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    rows.push(...(data ?? []));
+    if ((data ?? []).length < PAGE) return rows;
+  }
+}
+
 /**
  * Returns the workplace when the signed-in user owns it; null otherwise
  * (another boss, a student, a signed-out caller with no client at all).

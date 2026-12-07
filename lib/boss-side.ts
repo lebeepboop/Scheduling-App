@@ -139,32 +139,67 @@ export function groupApprovedByDate(
 }
 
 // ------------------------------------------------------------------
-// Shared decision logic for BOTH boss routes (/r/<token> with service
-// role, and POST /api/boss/requests after the owner check): a decision is
-// possible only while pending, and a lost race (another response won)
-// returns no row, which callers report as an idempotent 409.
+// Shared decision logic for BOTH boss routes. The database function saves
+// the answer and moves a covered or swapped shift in one transaction. The
+// roster changes only for the signed-in owner: students can see their own
+// /r/<token> link, so a link alone must never change the boss's roster.
+// A decision is possible only while pending; a lost race returns null, which
+// callers report as a 409.
 // ------------------------------------------------------------------
+export interface Decided {
+  id: string;
+  status: string;
+  boss_note: string | null;
+  responded_at: string;
+  roster_moved: boolean;
+}
+
+const COVER_PROBLEMS: Record<string, { message: string; canSkipRoster: boolean }> = {
+  coworker_busy: { message: "The person covering is already on your roster at that time.", canSkipRoster: true },
+  student_busy: { message: "They already work during the shift they'd take in return.", canSkipRoster: true },
+  return_missing: { message: "The shift they'd take in return isn't on your roster any more.", canSkipRoster: true },
+  already_covered: { message: "Someone else is already covering this shift.", canSkipRoster: false },
+};
+
+/** The cover can't go ahead as it is. Nothing was saved. */
+export class CoverProblem extends Error {
+  canSkipRoster: boolean;
+  constructor(message: string, canSkipRoster: boolean) {
+    super(message);
+    this.canSkipRoster = canSkipRoster;
+  }
+}
+
+function rpcError(message: string): Error {
+  const p = COVER_PROBLEMS[/cover:(\w+)/.exec(message)?.[1] ?? ""];
+  return p ? new CoverProblem(p.message, p.canSkipRoster) : new Error(message);
+}
+
 export async function applyDecision(
   db: SupabaseClient,
   requestId: string,
   decision: "approved" | "rejected",
   note?: string,
-): Promise<{ id: string; status: string; boss_note: string | null; responded_at: string } | null> {
+  boss?: { ownerId: string; move: boolean },
+): Promise<Decided | null> {
   const parsed = bossDecisionSchema.safeParse({ decision, note: note || undefined });
   if (!parsed.success) {
     throw new Error(parsed.error.issues[0]?.message ?? "Invalid decision");
   }
-  const { data, error } = await db
-    .from("requests")
-    .update({
-      status: parsed.data.decision,
-      boss_note: parsed.data.note ?? null,
-      responded_at: new Date().toISOString(),
-    })
-    .eq("id", requestId)
-    .eq("status", "pending")
-    .select("id,status,boss_note,responded_at")
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  return data ?? null;
+  const { data, error } = await db.rpc("decide_request", {
+    p_request_id: requestId,
+    p_decision: parsed.data.decision,
+    p_note: parsed.data.note ?? null,
+    p_owner: boss?.ownerId ?? null,
+    p_move: boss?.move ?? false,
+  });
+  if (error) throw rpcError(error.message);
+  return (data as Decided | null) ?? null;
+}
+
+/** Change the roster for a request that was already approved. */
+export async function moveCoveredShift(db: SupabaseClient, requestId: string, ownerId: string): Promise<boolean> {
+  const { data, error } = await db.rpc("apply_request_cover", { p_request_id: requestId, p_owner: ownerId });
+  if (error) throw rpcError(error.message);
+  return data === true;
 }

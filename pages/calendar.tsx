@@ -9,14 +9,12 @@ import type { ForgottenShift } from "@/lib/roster-check";
 import { ForgottenShifts, forgottenKey } from "@/components/ForgottenShifts";
 import { MessageReady } from "@/components/MessageReady";
 import { redirectAfterSignIn, calendarNextUrl } from "@/lib/safe-path";
-import {
-  addDaysIso,
-  formatRange,
-  formatWeekLabel,
-  mytTodayIso,
-  mytWeekStartIso,
-  weekDays,
-} from "@/lib/dates";
+import { formatRange, mytTodayIso } from "@/lib/dates";
+import { formatMonth, formatMyDate } from "@/lib/boss-side";
+import { formatDayLong, monthOf } from "@/lib/month-grid";
+import { useMonthEvents } from "@/lib/use-month-events";
+import { DayPicker } from "@/components/DayPicker";
+import { MonthCalendar } from "@/components/MonthCalendar";
 import type { Event } from "@/lib/types";
 import {
   Alert,
@@ -37,7 +35,7 @@ import {
 } from "@/components/ui";
 import styles from "./calendar.module.css";
 
-type LoadState = "loading" | "ready" | "error";
+const EMPTY_FORM = { kind: "class", title: "", date: "", start_time: "", end_time: "", location: "" };
 
 export default function CalendarPage() {
   const router = useRouter();
@@ -51,11 +49,17 @@ export default function CalendarPage() {
   const [authRole, setAuthRole] = useState<"student" | "boss">("student");
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [weekOffset, setWeekOffset] = useState(0);
-  const [state, setState] = useState<LoadState>("loading");
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [events, setEvents] = useState<Event[]>([]);
+  const [selected, setSelected] = useState(mytTodayIso);
+  const [month, setMonth] = useState(() => monthOf(mytTodayIso()));
   const [reload, setReload] = useState(0);
+  const {
+    events,
+    setEvents,
+    state,
+    error: loadError,
+    from,
+    to,
+  } = useMonthEvents(session?.access_token ?? null, month, reload);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -67,7 +71,7 @@ export default function CalendarPage() {
   const [remindReady, setRemindReady] = useState<{ waUrl: string } | null>(null);
 
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ kind: "class", title: "", date: "", start_time: "", end_time: "", location: "" });
+  const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -91,40 +95,16 @@ export default function CalendarPage() {
     if (target !== "/calendar") router.replace(target);
   }, [session, router]);
 
-  const weekStartIso = useMemo(
-    () => addDaysIso(mytWeekStartIso(), weekOffset * 7),
-    [weekOffset],
-  );
-  const days = useMemo(() => weekDays(weekStartIso), [weekStartIso]);
-  const from = days[0].iso;
-  const to = days[6].iso;
+  function goToDay(iso: string) {
+    setSelected(iso);
+    setMonth(monthOf(iso));
+  }
 
-  useEffect(() => {
-    if (!session) return;
-    let cancelled = false;
-    setState("loading");
-    setLoadError(null);
-    fetch(`/api/events?from=${from}&to=${to}`, {
-      headers: { Authorization: `Bearer ${session.access_token}` },
-    })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error ?? "Failed to load events");
-        if (!cancelled) {
-          setEvents(data.events);
-          setState("ready");
-        }
-      })
-      .catch((e) => {
-        if (!cancelled) {
-          setLoadError(e.message);
-          setState("error");
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [session, from, to, reload]);
+  // The form starts on the day being looked at.
+  function openForm() {
+    setForm((f) => ({ ...f, date: selected }));
+    setShowForm(true);
+  }
 
   // Optional "boss forgot" check — all weeks. If it fails, the calendar still works.
   useEffect(() => {
@@ -258,7 +238,8 @@ export default function CalendarPage() {
       const created = data.event as Event;
       if (created.date >= from && created.date <= to) setEvents((prev) => [...prev, created]);
       setShowForm(false);
-      setForm({ kind: "class", title: "", date: "", start_time: "", end_time: "", location: "" });
+      setForm(EMPTY_FORM);
+      goToDay(created.date);
       void refreshRosterCheck();
     } catch (e: any) {
       setFormError(e.message);
@@ -448,7 +429,14 @@ export default function CalendarPage() {
   }
 
   const today = mytTodayIso();
-  const dayName = (iso: string) => days.find((d) => d.iso === iso)?.dayName ?? iso;
+  // Only clashes still ahead need sorting out.
+  const toSort = clashes.filter((c) => c.shiftEvent.date >= today);
+  const clashDays = [...new Set(toSort.map((c) => c.shiftEvent.date))].sort();
+  const clashDates = new Set(clashes.flatMap((c) => [c.classEvent.date, c.shiftEvent.date]));
+  const dayEvents = events
+    .filter((e) => e.date === selected)
+    .sort((a, b) => a.start_time.localeCompare(b.start_time));
+  const dayClashes = clashes.filter((c) => c.classEvent.date === selected || c.shiftEvent.date === selected);
 
   return (
     <AppShell>
@@ -457,7 +445,7 @@ export default function CalendarPage() {
         subtitle="All times in Malaysia time (MYT)."
         action={
           <div className={ui.row}>
-            <IconButton icon="plus" label="Add a class or shift" onClick={() => setShowForm(true)} />
+            <IconButton icon="plus" label="Add a class or shift" onClick={openForm} />
             <IconButton icon="logout" label="Sign out" plain onClick={() => supabaseBrowser().auth.signOut()} />
           </div>
         }
@@ -481,53 +469,18 @@ export default function CalendarPage() {
         />
       )}
 
-      {clashes.map((c, i) => (
-        <Alert
-          key={i}
-          tone="error"
-          title={`Clash on ${dayName(c.classEvent.date)}`}
-          action={
-            c.shiftEvent.id &&
-            c.classEvent.id && (
-              // Stacked at full width: two long labels never fit a phone row.
-              <div className={ui.stack}>
-                <Button
-                  size="sm"
-                  variant="accent"
-                  icon="send"
-                  href={`/requests/new?eventId=${c.shiftEvent.id}&clashWith=${c.classEvent.id}`}
-                >
-                  Ask boss to change my shift
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon="user"
-                  href={`/cover/new?eventId=${c.shiftEvent.id}&clashWith=${c.classEvent.id}`}
-                >
-                  Find someone to cover
-                </Button>
-              </div>
-            )
-          }
-        >
-          Your class {c.classEvent.title} ({formatRange(c.classEvent.start_time, c.classEvent.end_time)}) overlaps
-          your shift ({formatRange(c.shiftEvent.start_time, c.shiftEvent.end_time)}).
+      {clashDays.length > 0 && (
+        <Alert tone="error" title={`${toSort.length} ${toSort.length === 1 ? "clash" : "clashes"} to sort out`}>
+          Tap a day to see it:
+          <div className={styles.clashDays}>
+            {clashDays.map((d) => (
+              <Button key={d} size="sm" variant="ghost" onClick={() => goToDay(d)}>
+                {formatMyDate(d).replace(/ \d{4}$/, "")}
+              </Button>
+            ))}
+          </div>
         </Alert>
-      ))}
-
-      <div className={styles.weekNav}>
-        <IconButton icon="chevronLeft" label="Previous week" onClick={() => setWeekOffset((w) => w - 1)} />
-        <div className={styles.weekLabel}>
-          <strong>{formatWeekLabel(weekStartIso)}</strong>
-          {weekOffset !== 0 && (
-            <Button variant="link" size="sm" onClick={() => setWeekOffset(0)}>
-              Back to this week
-            </Button>
-          )}
-        </div>
-        <IconButton icon="chevronRight" label="Next week" onClick={() => setWeekOffset((w) => w + 1)} />
-      </div>
+      )}
 
       {deleteError && <Alert tone="error">{deleteError}</Alert>}
       {Number(router.query.skipped) > 0 && (
@@ -554,11 +507,11 @@ export default function CalendarPage() {
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
           />
-          <TextInput
+          <DayPicker
             label="Date"
-            type="date"
+            token={session.access_token}
             value={form.date}
-            onChange={(e) => setForm({ ...form, date: e.target.value })}
+            onChange={(date) => setForm({ ...form, date })}
           />
           <div className={styles.timeRow}>
             <TextInput
@@ -590,21 +543,36 @@ export default function CalendarPage() {
         </Card>
       )}
 
-      {state === "loading" && <Skeleton height={70} count={4} />}
+      <MonthCalendar
+        month={month}
+        onMonthChange={setMonth}
+        selected={selected}
+        onSelect={setSelected}
+        events={events}
+        clashDates={clashDates}
+        busy={state === "loading"}
+      />
+      {(month !== monthOf(today) || selected !== today) && (
+        <Button variant="link" size="sm" block onClick={() => goToDay(today)}>
+          Back to today
+        </Button>
+      )}
+
       {state === "error" && (
         <ErrorState message={loadError ?? "Failed to load events"} onRetry={() => setReload((r) => r + 1)} />
       )}
+      {state === "loading" && events.length === 0 && <Skeleton height={70} count={2} />}
 
-      {state === "ready" && events.length === 0 && (
+      {state === "ready" && !events.some((e) => monthOf(e.date) === month) && (
         <EmptyState
-          title="Nothing this week"
+          title={`Nothing in ${formatMonth(month)}`}
           body="Import your timetable or roster, or add a class or shift by hand."
           action={
             <div className={ui.row}>
               <Button href="/import" size="sm" icon="upload">
                 Import
               </Button>
-              <Button variant="ghost" size="sm" icon="plus" onClick={() => setShowForm(true)}>
+              <Button variant="ghost" size="sm" icon="plus" onClick={openForm}>
                 Add by hand
               </Button>
             </div>
@@ -612,25 +580,29 @@ export default function CalendarPage() {
         />
       )}
 
-      {state === "ready" &&
-        events.length > 0 &&
-        days.map((d) => {
-          const dayEvents = events
-            .filter((e) => e.date === d.iso)
-            .sort((a, b) => a.start_time.localeCompare(b.start_time));
-          return (
-            <section key={d.iso} className={styles.day}>
-              <h2 className={styles.dayLabel}>
-                {d.dayName}
-                {d.iso === today && <span className={styles.todayTag}>Today</span>}
-              </h2>
-              {dayEvents.length === 0 ? (
-                <p className={styles.freeDay}>Free</p>
-              ) : (
-                <Card tight>
-                  {dayEvents.map((e) => (
+      {monthOf(selected) === month && (dayEvents.length > 0 || state === "ready") && (
+        <section className={styles.day} aria-live="polite">
+          <h2 className={styles.dayTitle}>
+            {formatDayLong(selected)}
+            {selected === today && <span className={styles.todayTag}>Today</span>}
+          </h2>
+          {dayClashes.map((c) => (
+            <Alert key={`${c.classEvent.id}-${c.shiftEvent.id}`} tone="error" title="Clash">
+              Your class {c.classEvent.title} ({formatRange(c.classEvent.start_time, c.classEvent.end_time)}) overlaps
+              your shift ({formatRange(c.shiftEvent.start_time, c.shiftEvent.end_time)}).
+            </Alert>
+          ))}
+          {dayEvents.length === 0 ? (
+            <p className={styles.freeDay}>Free</p>
+          ) : (
+            <Card tight>
+              {dayEvents.map((e) => {
+                const clash = dayClashes.find((c) => c.shiftEvent.id === e.id);
+                const query = `eventId=${e.id}${clash ? `&clashWith=${clash.classEvent.id}` : ""}`;
+                const canAsk = e.kind === "shift" && e.date >= today && !approvedOff.has(e.id!);
+                return (
+                  <div key={e.id} className={styles.event}>
                     <EventItem
-                      key={e.id}
                       kind={e.kind}
                       title={e.title}
                       start={e.start_time}
@@ -644,21 +616,31 @@ export default function CalendarPage() {
                         </>
                       }
                       trailing={
-                        e.workplace_shift_id ? (
-                          <Button size="sm" variant="ghost" href={`/requests/new?eventId=${e.id}`}>
-                            Ask boss
-                          </Button>
-                        ) : (
+                        !e.workplace_shift_id && (
                           <IconButton icon="trash" label={`Delete ${e.title}`} plain onClick={() => deleteEvent(e.id!)} />
                         )
                       }
                     />
-                  ))}
-                </Card>
-              )}
-            </section>
-          );
-        })}
+                    {canAsk && (
+                      <div className={styles.actions}>
+                        <Button size="sm" variant={clash ? "accent" : "ghost"} href={`/requests/new?${query}`}>
+                          Ask for time off
+                        </Button>
+                        <Button size="sm" variant="ghost" href={`/cover/new?${query}`}>
+                          Cover or swap
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </Card>
+          )}
+          <Button variant="link" size="sm" block icon="plus" onClick={openForm}>
+            Add to this day
+          </Button>
+        </section>
+      )}
 
       <Button
         variant="ghost"

@@ -3,9 +3,11 @@ import { supabaseServer } from "@/lib/supabase-server";
 import { bossDecisionSchema } from "@/lib/request-schema";
 import { tokenExpired } from "@/lib/requests";
 import { mytTodayIso } from "@/lib/dates";
-import { nameOfAuthUser, applyDecision } from "@/lib/boss-side";
+import { nameOfAuthUser, applyDecision, CoverProblem } from "@/lib/boss-side";
+import { requireUser } from "@/lib/api-auth";
+import { requireWorkplaceOwner } from "@/lib/workplace-server";
 import { canDecideRequest } from "@/lib/workplace-rules";
-import { coverValidForRequest, pickLinkedRequestStatus } from "@/lib/cover";
+import { coverValidForRequest, swapOf, type SwapShift } from "@/lib/cover";
 
 // Public boss endpoints — the ONLY place allowed to use supabaseServer()
 // (service role). The boss has no account; they arrive from a wa.me message
@@ -68,7 +70,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const { data: request, error } = await db
     .from("requests")
     .select(
-      "id, user_id, request_date, reason, boss_name, boss_phone, message, language, status, boss_note, responded_at, nudged_at, nudge_count, created_at, shift_event_id, clash_event_id, cover_id",
+      "id, user_id, request_date, reason, boss_name, boss_phone, message, language, status, boss_note, responded_at, nudged_at, nudge_count, created_at, shift_event_id, clash_event_id, cover_id, workplace_id",
     )
     .eq("token", token)
     .maybeSingle();
@@ -78,11 +80,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   // Cover info for the boss: only when the cover row belongs to the same
   // student, covers the same date, and is accepted. Name + times only —
   // never the coworker's phone number.
-  let cover: { coworker_name: string; start_time: string; end_time: string } | null = null;
+  let cover: { coworker_name: string; start_time: string; end_time: string; swap: SwapShift | null } | null = null;
   if (request.cover_id) {
     const { data: coverRow } = await db
       .from("cover_requests")
-      .select("user_id, shift_date, start_time, end_time, coworker_name, status")
+      .select(
+        "user_id, shift_date, start_time, end_time, coworker_name, status, return_date, return_start_time, return_end_time, return_location",
+      )
       .eq("id", request.cover_id)
       .maybeSingle();
     const valid =
@@ -96,6 +100,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         coworker_name: coverRow.coworker_name,
         start_time: coverRow.start_time,
         end_time: coverRow.end_time,
+        swap: swapOf(coverRow),
       };
     }
   }
@@ -107,8 +112,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     ]);
     // Strip user_id and boss_phone from the response — the boss page must
     // not leak either.
-    const { user_id, boss_phone, cover_id, ...safeRequest } = request;
-    return res.status(200).json({ request: { ...safeRequest, studentName }, othersOff: others, cover });
+    const { user_id, boss_phone, cover_id, workplace_id, ...safeRequest } = request;
+    return res.status(200).json({ request: { ...safeRequest, studentName }, othersOff: others, cover, boss_has_account: !!workplace_id });
   }
 
   // POST: the boss's decision. Shared logic with /api/boss/decision — only
@@ -122,10 +127,26 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid decision" });
   }
 
+  // A boss who is signed in on this phone also gets their roster changed.
+  // Anyone else holding the link (the student can see it too) does not.
+  let ownerId: string | null = null;
+  if (request.workplace_id && req.headers.authorization) {
+    const auth = await requireUser(req);
+    const workplace = auth && (await requireWorkplaceOwner(auth.client, auth.user.id, request.workplace_id));
+    ownerId = workplace ? workplace.owner_id : null;
+  }
+
   let updated;
   try {
-    updated = await applyDecision(db, request.id, parsed.data.decision, parsed.data.note);
+    updated = await applyDecision(
+      db,
+      request.id,
+      parsed.data.decision,
+      parsed.data.note,
+      ownerId ? { ownerId, move: true } : undefined,
+    );
   } catch (e: any) {
+    if (e instanceof CoverProblem) return res.status(422).json({ error: e.message });
     return res.status(500).json({ error: e.message });
   }
   // No row updated: another response won the race — idempotent 409, not 500.

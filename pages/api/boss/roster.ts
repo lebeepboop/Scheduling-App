@@ -2,7 +2,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, type AuthContext } from "@/lib/api-auth";
 import { supabaseServer } from "@/lib/supabase-server";
-import { requireWorkplaceOwner } from "@/lib/workplace-server";
+import { allRows, requireWorkplaceOwner } from "@/lib/workplace-server";
 import { addDaysIso } from "@/lib/dates";
 import { dedupeShifts, rosterSchema, rosterWarnings, type RosterShift } from "@/lib/workplace-roster";
 
@@ -20,18 +20,7 @@ export interface RosterHandlerDeps {
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f-]{36}$/i;
-const PAGE = 1000; // Supabase returns at most 1000 rows per query
 const hhmm = (t: string) => t.slice(0, 5);
-
-async function allRows(query: (from: number, to: number) => PromiseLike<{ data: any; error: any }>): Promise<any[]> {
-  const rows: any[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await query(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
-    rows.push(...(data ?? []));
-    if ((data ?? []).length < PAGE) return rows;
-  }
-}
 
 async function publishedBetween(db: SupabaseClient, workplaceId: string, from: string, to: string) {
   const rows = await allRows((a, b) =>
