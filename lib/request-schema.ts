@@ -20,6 +20,8 @@ export const requestDraftSchema = z.object({
   // class it clashes with (titles/times, plain strings — no ids needed).
   shift_description: z.string().trim().max(300).optional(),
   clash_description: z.string().trim().max(300).optional(),
+  // Optional: a coworker has agreed to cover — ILMU should mention it.
+  cover_description: z.string().trim().max(300).optional(),
 });
 
 export type RequestDraftInput = z.infer<typeof requestDraftSchema>;
@@ -34,6 +36,12 @@ export const requestCreateSchema = z.object({
   clash_event_id: z
     .string()
     .regex(/^[0-9a-f-]{36}$/i, "Valid event id is required")
+    .optional()
+    .nullable(),
+  // Optional link to an accepted cover ask (validated server-side).
+  cover_id: z
+    .string()
+    .regex(/^[0-9a-f-]{36}$/i, "Valid cover id is required")
     .optional()
     .nullable(),
   request_date: requestDateSchema,

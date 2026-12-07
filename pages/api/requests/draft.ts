@@ -28,6 +28,9 @@ function buildPrompt(input: RequestDraftInput): string {
   if (input.clash_description) {
     lines.push(`It clashes with this class — mention it: ${input.clash_description}.`);
   }
+  if (input.cover_description) {
+    lines.push(`A coworker has agreed to cover this shift — mention that: ${input.cover_description}.`);
+  }
   return lines.join("\n");
 }
 

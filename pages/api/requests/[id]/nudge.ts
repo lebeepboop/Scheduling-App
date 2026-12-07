@@ -4,6 +4,8 @@ import { askIlmu } from "@/lib/ilmu";
 import { buildWaUrl } from "@/lib/whatsapp";
 import { tokenExpired } from "@/lib/requests";
 import { mytTodayIso } from "@/lib/dates";
+import { formatMyDate } from "@/lib/boss-side";
+import { nudgeFallbackMessage } from "@/lib/manual-templates";
 import { appBaseUrl } from "@/lib/server-url";
 
 // POST /api/requests/[id]/nudge — draft a short, friendly follow-up via ILMU
@@ -40,10 +42,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   const SYSTEM = `You are ILMU, helping Malaysian working students communicate with their part-time job bosses over WhatsApp. Write natural, respectful, concise messages. Do not include links.`;
+  const langLabel =
+    request.language === "bm"
+      ? "Bahasa Melayu"
+      : request.language === "manglish"
+        ? "casual Manglish (Malaysian English)"
+        : "English";
   const prompt = [
     "Write a very short, friendly WhatsApp follow-up to the boss, politely reminding them about a request they have not replied to yet.",
     `Boss's name: ${request.boss_name}.`,
-    `Date requested off / shift change: ${request.request_date}.`,
+    `Date requested off / shift change: ${formatMyDate(request.request_date)}.`,
+    `Reason: ${request.reason}.`,
+    `Write the message in this language: ${langLabel}.`,
     "Under 40 words. Greet the boss by name. No passive aggression.",
   ].join("\n");
 
@@ -52,8 +62,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     followUp = (
       await askIlmu(SYSTEM, [{ type: "text", text: prompt }], { maxTokens: 300 })
     ).trim();
-  } catch (e: any) {
-    return res.status(502).json({ error: e.message ?? "ILMU nudge draft failed" });
+  } catch {
+    // ILMU down: use a short fixed template in the request's saved language
+    // so nudges always work.
+    followUp = nudgeFallbackMessage(
+      request.language,
+      request.boss_name,
+      formatMyDate(request.request_date),
+      request.reason,
+    );
   }
 
   // ILMU writes only the message text (no links); the approval link is

@@ -56,9 +56,12 @@ approve/reject via a unique public link in the message.
 
 ### Setup
 
-Run `supabase/migrations/003_requests.sql` in the Supabase SQL editor, then
-`005_lock_request_decisions.sql` (column-level grants that stop students from
-setting `status` directly; safe to run twice). Add
+Run the migrations in order — `001_events.sql`, `002_events_user_required.sql`,
+`003_requests.sql`, `004_boss_side.sql`, `005_lock_request_decisions.sql`
+(column-level grants that stop students from setting `status` directly), then
+`006_cover.sql` (cover feature tables; run it after 005 and before deploying
+the cover code — if 005 is run again, run 006 again too). Only 005 and 006
+are safe to run twice; 001–004 are one-time migrations. Add
 `APP_BASE_URL` (public URL of the app) to `.env.local` — it is used to build
 the boss approval link embedded in the WhatsApp message.
 

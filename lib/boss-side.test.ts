@@ -90,6 +90,29 @@ const tests: [string, () => void][] = [
   ["groupApprovedByDate is empty for an empty month", () => {
     assert.deepEqual(groupApprovedByDate([], new Map()), []);
   }],
+  ["nameOfAuthUser returns a saved display_name IN FULL", () => {
+    assert.equal(nameOfAuthUser({ user_metadata: { display_name: "Nur Aina" } }), "Nur Aina");
+    assert.equal(nameOfAuthUser({ user_metadata: { display_name: "Wei Ling" }, email: "wl@x.com" }), "Wei Ling");
+  }],
+  ["nameOfAuthUser keeps the old behaviour without display_name", () => {
+    assert.equal(nameOfAuthUser({ user_metadata: { full_name: "Aina binti Rahman" } }), "Aina");
+    assert.equal(nameOfAuthUser({ user_metadata: {}, email: "aina.rs@x.com" }), "Aina.rs");
+    assert.equal(nameOfAuthUser(null), "A student");
+  }],
+  ["groupApprovedByDate: full display name with and without cover", () => {
+    const rows = [
+      // display_name rows are used verbatim (summary passes cover text too)
+      { request_date: "2026-12-13", user_id: "u1", display_name: "Nur Aina" },
+      { request_date: "2026-12-13", user_id: "u2", display_name: "Wei Ling (Carmen covering)" },
+      // No display_name: old first-name behaviour from the names map.
+      { request_date: "2026-12-14", user_id: "u3" },
+    ];
+    const names = new Map([["u3", "Farid bin Abu"]]);
+    assert.deepEqual(groupApprovedByDate(rows, names), [
+      { date: "2026-12-13", names: ["Nur Aina", "Wei Ling (Carmen covering)"] },
+      { date: "2026-12-14", names: ["Farid"] },
+    ]);
+  }],
 ];
 
 let failed = 0;

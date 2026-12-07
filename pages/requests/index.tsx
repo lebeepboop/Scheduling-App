@@ -3,6 +3,10 @@ import { useRouter } from "next/router";
 import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { formatMonth, formatMyDate } from "@/lib/boss-side";
+import { formatRange, mytTodayIso } from "@/lib/dates";
+import { coverConfirmedMessage } from "@/lib/cover";
+import { buildWaUrl } from "@/lib/whatsapp";
+import { isDismissed, dismiss } from "@/lib/dismissed";
 import type { RosterReminder } from "@/lib/roster-reminder";
 import {
   Alert,
@@ -32,6 +36,20 @@ interface RequestRow {
   boss_note: string | null;
   nudge_count: number;
   overdue: boolean;
+  cover_id: string | null;
+}
+
+interface CoverRow {
+  id: string;
+  shift_event_id: string | null;
+  clash_event_id: string | null;
+  shift_date: string;
+  start_time: string;
+  end_time: string;
+  coworker_name: string;
+  coworker_phone: string;
+  language: "en" | "bm" | "manglish";
+  status: "pending" | "accepted" | "declined";
 }
 
 type StatusFilter = "pending" | "approved" | "rejected";
@@ -55,6 +73,8 @@ export default function MyRequestsPage() {
   const [reminders, setReminders] = useState<RosterReminder[] | null>(null);
   const [sendingReminder, setSendingReminder] = useState<string | null>(null);
   const [reminderError, setReminderError] = useState<string | null>(null);
+  // Cover asks (optional fetch; a failure hides the section only).
+  const [covers, setCovers] = useState<CoverRow[] | null>(null);
 
   useEffect(() => {
     supabaseBrowser().auth.getSession().then(({ data }) => {
@@ -104,6 +124,23 @@ export default function MyRequestsPage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data) setReminders(data.reminders ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session, reload]);
+
+  // Cover asks. Optional fetch; a failure hides the section only.
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    fetch("/api/cover", {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setCovers(data.covers ?? []);
       })
       .catch(() => {});
     return () => {
@@ -175,6 +212,51 @@ export default function MyRequestsPage() {
           count: state === "ready" ? requests.filter((r) => r.status === s).length : undefined,
         }))}
       />
+
+      {covers && covers.length > 0 && (
+        <Card title="Cover">
+          {covers.map((c) => {
+            const usedBy = requests.find((r) => r.cover_id === c.id);
+            const shiftPassed = c.shift_date < mytTodayIso();
+            // Hide "Ask boss" once a pending/approved request uses this cover
+            // or the shift date has passed; show what happened instead.
+            const usage =
+              usedBy?.status === "approved"
+                ? "Boss approved"
+                : usedBy?.status === "pending"
+                  ? "Boss asked"
+                  : usedBy?.status === "rejected"
+                    ? "Boss said no"
+                    : null;
+            return (
+              <div key={c.id} className={styles.cardTop} style={{ borderBottom: "1px solid var(--border)", padding: "10px 0" }}>
+                <span className={styles.date}>
+                  {formatMyDate(c.shift_date)} · {formatRange(c.start_time, c.end_time)} — {c.coworker_name}
+                </span>
+                <span className={styles.meta}>
+                  {usage ??
+                    (c.status === "accepted"
+                      ? "Can cover"
+                      : c.status === "declined"
+                        ? "Can't cover"
+                        : "Waiting for an answer")}
+                </span>
+                {c.status === "accepted" && c.shift_event_id && !usage && !shiftPassed && (
+                  <div style={{ marginTop: 8 }}>
+                    <Button
+                      size="sm"
+                      icon="send"
+                      href={`/requests/new?eventId=${c.shift_event_id}&coverId=${c.id}${c.clash_event_id ? `&clashWith=${c.clash_event_id}` : ""}`}
+                    >
+                      Ask boss
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </Card>
+      )}
 
       {reminderError && <ErrorState message={reminderError} />}
       {reminders && reminders.length > 0 && (
@@ -249,6 +331,31 @@ export default function MyRequestsPage() {
                 </Button>
               </>
             )}
+            {r.status === "approved" &&
+              r.cover_id &&
+              (() => {
+                const cover = (covers ?? []).find((c) => c.id === r.cover_id);
+                if (!cover) return null;
+                if (isDismissed(`cover-told:${r.id}`)) return null;
+                const message = coverConfirmedMessage(
+                  cover.language,
+                  cover.coworker_name,
+                  formatMyDate(cover.shift_date),
+                  formatRange(cover.start_time, cover.end_time),
+                );
+                return (
+                  <Button
+                    variant="accent"
+                    icon="whatsapp"
+                    onClick={() => {
+                      window.location.href = buildWaUrl(cover.coworker_phone, message);
+                      dismiss(`cover-told:${r.id}`);
+                    }}
+                  >
+                    Tell {cover.coworker_name} it&apos;s confirmed
+                  </Button>
+                );
+              })()}
           </Card>
         ))}
     </AppShell>

@@ -45,6 +45,7 @@ export default function CalendarPage() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [weekOffset, setWeekOffset] = useState(0);
@@ -188,10 +189,24 @@ export default function CalendarPage() {
       setAuthError("Password must be at least 6 characters");
       return;
     }
+    // "What does your boss call you?" — saved as display_name so messages
+    // and coworker links use a real name instead of the email.
+    let display_name: string | undefined;
+    if (mode === "signup") {
+      display_name = displayName.trim();
+      if (!display_name || display_name.length > 40) {
+        setAuthError("Enter your name (1 to 40 characters)");
+        return;
+      }
+    }
     setAuthSubmitting(true);
     const sb = supabaseBrowser();
     const { error } = mode === "signup"
-      ? await sb.auth.signUp({ email: trimmedEmail, password })
+      ? await sb.auth.signUp({
+          email: trimmedEmail,
+          password,
+          options: { data: { display_name } },
+        })
       : await sb.auth.signInWithPassword({ email: trimmedEmail, password });
     if (error) {
       setAuthError(error.message);
@@ -322,6 +337,16 @@ export default function CalendarPage() {
               required
               onChange={(e) => setEmail(e.target.value)}
             />
+            {signUp && (
+              <TextInput
+                label="What does your boss call you?"
+                placeholder="e.g. Nur Aina"
+                value={displayName}
+                maxLength={40}
+                required
+                onChange={(e) => setDisplayName(e.target.value)}
+              />
+            )}
             <TextInput
               label="Password"
               type="password"
@@ -412,14 +437,24 @@ export default function CalendarPage() {
           action={
             c.shiftEvent.id &&
             c.classEvent.id && (
-              <Button
-                size="sm"
-                variant="accent"
-                icon="send"
-                href={`/requests/new?eventId=${c.shiftEvent.id}&clashWith=${c.classEvent.id}`}
-              >
-                Ask boss to change my shift
-              </Button>
+              <div className={ui.row}>
+                <Button
+                  size="sm"
+                  variant="accent"
+                  icon="send"
+                  href={`/requests/new?eventId=${c.shiftEvent.id}&clashWith=${c.classEvent.id}`}
+                >
+                  Ask boss to change my shift
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="user"
+                  href={`/cover/new?eventId=${c.shiftEvent.id}&clashWith=${c.classEvent.id}`}
+                >
+                  Find someone to cover
+                </Button>
+              </div>
             )
           }
         >

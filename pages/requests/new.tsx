@@ -4,6 +4,8 @@ import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { normalizeMyPhone } from "@/lib/whatsapp";
 import { addDaysIso, formatRange, mytTodayIso } from "@/lib/dates";
+import { formatMyDate } from "@/lib/boss-side";
+import { manualRequestMessage } from "@/lib/manual-templates";
 import type { Event } from "@/lib/types";
 import type { RequestLanguage } from "@/lib/request-schema";
 import { Alert, AppShell, Button, Card, Icon, Loading, PageHeader, Segmented, TextArea, TextInput, ui } from "@/components/ui";
@@ -24,9 +26,11 @@ export default function NewRequestPage() {
 
   const eventId = typeof router.query.eventId === "string" ? router.query.eventId : null;
   const clashWith = typeof router.query.clashWith === "string" ? router.query.clashWith : null;
+  const coverId = typeof router.query.coverId === "string" ? router.query.coverId : null;
 
   const [shift, setShift] = useState<Event | null>(null);
   const [clashEvent, setClashEvent] = useState<Event | null>(null);
+  const [cover, setCover] = useState<{ coworker_name: string; shift_date: string } | null>(null);
   const [form, setForm] = useState({
     request_date: "",
     reason: "",
@@ -80,6 +84,24 @@ export default function NewRequestPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
 
+  // Load the accepted cover ask so the student (and ILMU) can mention it.
+  useEffect(() => {
+    if (!session || !coverId) return;
+    fetch("/api/cover", {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error ?? "Failed to load covers");
+        const found = (data.covers as Array<{ id: string; coworker_name: string; shift_date: string; status: string }>).find(
+          (c) => c.id === coverId,
+        );
+        if (found && found.status === "accepted") setCover({ coworker_name: found.coworker_name, shift_date: found.shift_date });
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, coverId]);
+
   function shiftDescription(e: Event): string {
     return `${e.title} on ${e.date}, ${formatRange(e.start_time, e.end_time)}${e.location ? ` at ${e.location}` : ""}`;
   }
@@ -102,6 +124,7 @@ export default function NewRequestPage() {
           language,
           shift_description: shift ? shiftDescription(shift) : undefined,
           clash_description: clashEvent ? shiftDescription(clashEvent) : undefined,
+          cover_description: cover ? `${cover.coworker_name} has agreed to cover this shift` : undefined,
         }),
       });
       const data = await res.json();
@@ -109,10 +132,25 @@ export default function NewRequestPage() {
       setDraft(data.draft);
       setState("review");
     } catch (e: any) {
-      setError(e.message);
+      setError(`${e.message} — ILMU may be down. Use “Write it myself” to write the message instead.`);
+      setState("form");
     } finally {
       setBusy(false);
     }
+  }
+
+  // Fixed template, no ILMU — the student edits it in the review step.
+  function writeItMyself() {
+    setError(null);
+    setDraft(
+      manualRequestMessage(language, {
+        dateFormatted: formatMyDate(form.request_date),
+        reason: form.reason,
+        bossName: form.boss_name,
+        coverName: cover?.coworker_name ?? null,
+      }),
+    );
+    setState("review");
   }
 
   async function sendViaWhatsApp() {
@@ -136,6 +174,7 @@ export default function NewRequestPage() {
         body: JSON.stringify({
           shift_event_id: shift?.id ?? null,
           clash_event_id: clashEvent?.id ?? null,
+          cover_id: coverId ?? null,
           request_date: form.request_date,
           reason: form.reason,
           boss_name: form.boss_name,
@@ -192,6 +231,15 @@ export default function NewRequestPage() {
         </div>
       )}
 
+      {cover && state === "form" && (
+        <Alert tone="info">{cover.coworker_name} can cover this shift — ILMU will mention it in your message.</Alert>
+      )}
+      {shift && state === "form" && !coverId && (
+        <Button variant="ghost" size="sm" block icon="user" href={`/cover/new?eventId=${shift.id}${clashWith ? `&clashWith=${clashWith}` : ""}`}>
+          Find someone to cover
+        </Button>
+      )}
+
       {state === "form" && (
         <Card>
           <TextInput
@@ -231,6 +279,9 @@ export default function NewRequestPage() {
           {error && <Alert tone="error">{error}</Alert>}
           <Button icon="sparkle" onClick={draftWithIlmu} loading={busy} disabled={!canDraft}>
             {busy ? "Drafting…" : "Draft with ILMU"}
+          </Button>
+          <Button variant="ghost" icon="message" onClick={writeItMyself} disabled={!canDraft}>
+            Write it myself
           </Button>
         </Card>
       )}

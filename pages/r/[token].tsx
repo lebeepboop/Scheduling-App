@@ -13,6 +13,7 @@ import {
   ui,
 } from "@/components/ui";
 import { formatMyDate, formatMyDateTime } from "@/lib/boss-side";
+import { formatRange } from "@/lib/dates";
 import styles from "./boss.module.css";
 
 // Boss response page — public, no login. The boss opens /r/[token] from the
@@ -36,6 +37,12 @@ interface OthersOff {
   names: string[];
 }
 
+interface CoverInfo {
+  coworker_name: string;
+  start_time: string;
+  end_time: string;
+}
+
 type LoadState = "loading" | "ready" | "notfound" | "answered" | "done" | "error";
 
 export default function BossResponsePage() {
@@ -44,6 +51,7 @@ export default function BossResponsePage() {
 
   const [request, setRequest] = useState<BossRequest | null>(null);
   const [others, setOthers] = useState<OthersOff | null>(null);
+  const [cover, setCover] = useState<CoverInfo | null>(null);
   const [state, setState] = useState<LoadState>("loading");
   // True when the boss answered on THIS page load ("just now"), false when
   // the request was already answered before they opened the link.
@@ -68,6 +76,7 @@ export default function BossResponsePage() {
         if (!res.ok) throw new Error(data.error ?? "Failed to load request");
         setRequest(data.request);
         setOthers(data.othersOff ?? { count: 0, names: [] });
+        setCover(data.cover ?? null);
         setJustAnswered(false);
         setState(data.request.status !== "pending" ? "answered" : "ready");
       } catch {
@@ -179,6 +188,12 @@ export default function BossResponsePage() {
 
           {state === "ready" && new Date(`${request.request_date}T23:59:59+08:00`) < new Date() && (
             <Alert tone="warning">This date has already passed.</Alert>
+          )}
+
+          {cover && state === "ready" && (
+            <Alert tone="info">
+              {cover.coworker_name} can cover this shift ({formatRange(cover.start_time, cover.end_time)})
+            </Alert>
           )}
 
           {(state === "answered" || state === "done") && (

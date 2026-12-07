@@ -19,7 +19,13 @@ function dayNumber(iso: string): number {
 }
 
 // Absolute minutes since day 0, with overnight events rolling to the next day.
-function absoluteMinutes(event: Event): { start: number; end: number } {
+interface TimeRange {
+  date: string;
+  start_time: string;
+  end_time: string;
+}
+
+function absoluteMinutes(event: TimeRange): { start: number; end: number } {
   const [sh, sm] = event.start_time.split(":").map(Number);
   const [eh, em] = event.end_time.split(":").map(Number);
   const day = dayNumber(event.date) * 1440;
@@ -39,10 +45,17 @@ export function overlaps(
 }
 
 // Cross-date overlap test on absolute minutes (handles overnight rollovers).
-function intervalsOverlap(a: Event, b: Event): boolean {
+function intervalsOverlap(a: TimeRange, b: TimeRange): boolean {
   const x = absoluteMinutes(a);
   const y = absoluteMinutes(b);
   return x.start < y.end && y.start < x.end;
+}
+
+// Public form of the overlap test for other modules (cover suggestions):
+// overlapping ranges on any dates, overnight shifts roll to the next day,
+// touching ranges (one ends exactly when the other starts) do NOT overlap.
+export function shiftRangesOverlap(a: TimeRange, b: TimeRange): boolean {
+  return intervalsOverlap(a, b);
 }
 
 export function findClashes(events: Event[]): Clash[] {

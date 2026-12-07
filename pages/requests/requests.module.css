@@ -37,3 +37,30 @@
   font-size: 0.95rem;
   line-height: 1.5;
 }
+
+.chipNote {
+  color: var(--text-3);
+  font-size: 0.8rem;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.chip:hover { background: var(--surface-2); }
+.chipActive,
+.chipActive:hover { background: var(--text); color: var(--text-on-light); border-color: var(--text); }

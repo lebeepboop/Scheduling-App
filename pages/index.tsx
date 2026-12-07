@@ -8,6 +8,7 @@ import type { ForgottenShift } from "@/lib/roster-check";
 import { isNearMonthEnd, type RosterReminder } from "@/lib/roster-reminder";
 import { formatMonth, formatMyDate } from "@/lib/boss-side";
 import { ForgottenShifts, forgottenKey } from "@/components/ForgottenShifts";
+import { TextInput } from "@/components/ui";
 import type { Event } from "@/lib/types";
 import {
   AppShell,
@@ -57,6 +58,9 @@ function durationMin(e: Event): number {
 }
 
 function displayName(session: Session): string {
+  const meta = (session.user.user_metadata ?? {}) as Record<string, unknown>;
+  const saved = typeof meta.display_name === "string" ? meta.display_name.trim() : "";
+  if (saved) return saved;
   const local = (session.user.email ?? "there").split("@")[0].split(/[._-]/)[0];
   return local.charAt(0).toUpperCase() + local.slice(1);
 }
@@ -81,6 +85,11 @@ export default function HomePage() {
   // sent or dismissed. Optional: a failure hides the card only.
   const [reminders, setReminders] = useState<RosterReminder[] | null>(null);
   const [dismissedReminders, setDismissedReminders] = useState<string[]>([]);
+  // "What does your boss call you?" — optional name card for old accounts.
+  const [nameInput, setNameInput] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [savingName, setSavingName] = useState(false);
+  const [nameCardHidden, setNameCardHidden] = useState(false);
 
   useEffect(() => {
     const sb = supabaseBrowser();
@@ -327,6 +336,67 @@ export default function HomePage() {
           </>
         }
       />
+
+      {(() => {
+        const meta = (session.user.user_metadata ?? {}) as Record<string, unknown>;
+        const hasName = typeof meta.display_name === "string" && meta.display_name.trim().length > 0;
+        if (hasName || nameCardHidden || isDismissed(`add-name:${session.user.id}`)) return null;
+        return (
+          <Card>
+            <p className={ui.muted} style={{ margin: "0 0 8px" }}>
+              What does your boss call you? We&apos;ll use it on messages to your boss and coworker links.
+            </p>
+            <TextInput
+              label="Your name"
+              placeholder="e.g. Nur Aina"
+              value={nameInput}
+              maxLength={40}
+              onChange={(e) => setNameInput(e.target.value)}
+            />
+            {nameError && <ErrorState message={nameError} />}
+            <Button
+              size="sm"
+              icon="check"
+              loading={savingName}
+              onClick={async () => {
+                const trimmed = nameInput.trim();
+                if (!trimmed || trimmed.length > 40) {
+                  setNameError("Enter your name (1 to 40 characters)");
+                  return;
+                }
+                setSavingName(true);
+                setNameError(null);
+                // updateUser returns { error }; it does not throw. Keep the
+                // card (and the typed name) open on failure.
+                const { error } = await supabaseBrowser().auth.updateUser({
+                  data: { display_name: trimmed },
+                });
+                if (error) {
+                  setNameError(error.message);
+                  setSavingName(false);
+                  return;
+                }
+                const { data } = await supabaseBrowser().auth.getSession();
+                if (data.session) setSession(data.session);
+                setNameCardHidden(true); // hide the card once it saves
+                setSavingName(false);
+              }}
+            >
+              Save name
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                dismiss(`add-name:${session.user.id}`);
+                setNameCardHidden(true); // hide the card straight away
+              }}
+            >
+              Later
+            </Button>
+          </Card>
+        );
+      })()}
 
       <HeroCard {...heroProps()} />
 

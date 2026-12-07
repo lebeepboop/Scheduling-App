@@ -3,7 +3,8 @@ import { supabaseServer } from "@/lib/supabase-server";
 import { bossDecisionSchema } from "@/lib/request-schema";
 import { tokenExpired } from "@/lib/requests";
 import { mytTodayIso } from "@/lib/dates";
-import { firstNameOf, nameOfAuthUser } from "@/lib/boss-side";
+import { nameOfAuthUser } from "@/lib/boss-side";
+import { coverValidForRequest, pickLinkedRequestStatus } from "@/lib/cover";
 
 // Public boss endpoints — the ONLY place allowed to use supabaseServer()
 // (service role). The boss has no account; they arrive from a wa.me message
@@ -47,7 +48,7 @@ async function othersOff(
   const names: string[] = [];
   for (const row of rows) {
     const name = row.user_id ? await studentNameOf(db, row.user_id) : "A student";
-    names.push(firstNameOf(name));
+    names.push(name);
   }
   return { count: rows.length, names };
 }
@@ -66,12 +67,37 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const { data: request, error } = await db
     .from("requests")
     .select(
-      "id, user_id, request_date, reason, boss_name, boss_phone, message, language, status, boss_note, responded_at, nudged_at, nudge_count, created_at, shift_event_id, clash_event_id",
+      "id, user_id, request_date, reason, boss_name, boss_phone, message, language, status, boss_note, responded_at, nudged_at, nudge_count, created_at, shift_event_id, clash_event_id, cover_id",
     )
     .eq("token", token)
     .maybeSingle();
   if (error || !request) return generic404(res);
   if (tokenExpired(request.created_at, request.request_date, mytTodayIso())) return generic404(res);
+
+  // Cover info for the boss: only when the cover row belongs to the same
+  // student, covers the same date, and is accepted. Name + times only —
+  // never the coworker's phone number.
+  let cover: { coworker_name: string; start_time: string; end_time: string } | null = null;
+  if (request.cover_id) {
+    const { data: coverRow } = await db
+      .from("cover_requests")
+      .select("user_id, shift_date, start_time, end_time, coworker_name, status")
+      .eq("id", request.cover_id)
+      .maybeSingle();
+    const valid =
+      coverRow &&
+      coverValidForRequest(
+        { user_id: coverRow.user_id, shift_date: coverRow.shift_date, status: coverRow.status },
+        { user_id: request.user_id, shift_event_id: request.shift_event_id, request_date: request.request_date },
+      );
+    if (valid && coverRow) {
+      cover = {
+        coworker_name: coverRow.coworker_name,
+        start_time: coverRow.start_time,
+        end_time: coverRow.end_time,
+      };
+    }
+  }
 
   if (req.method === "GET") {
     const [studentName, others] = await Promise.all([
@@ -80,8 +106,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     ]);
     // Strip user_id and boss_phone from the response — the boss page must
     // not leak either.
-    const { user_id, boss_phone, ...safeRequest } = request;
-    return res.status(200).json({ request: { ...safeRequest, studentName }, othersOff: others });
+    const { user_id, boss_phone, cover_id, ...safeRequest } = request;
+    return res.status(200).json({ request: { ...safeRequest, studentName }, othersOff: others, cover });
   }
 
   // POST: the boss's decision. Only while pending.

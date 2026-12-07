@@ -47,6 +47,29 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).json({ error: e.message });
   }
 
+  // Optional cover link: must belong to this student (RLS covers that), be
+  // accepted, and match the shift and date. Never trust cover_id alone.
+  let coverId: string | null = null;
+  if (input.cover_id) {
+    const { data: cover, error: coverError } = await auth.client
+      .from("cover_requests")
+      .select("id, user_id, shift_date, shift_event_id, status")
+      .eq("id", input.cover_id)
+      .maybeSingle();
+    if (coverError) return res.status(500).json({ error: coverError.message });
+    if (!cover) return res.status(404).json({ error: "Cover request not found" });
+    if (cover.status !== "accepted") {
+      return res.status(409).json({ error: "That cover has not been accepted yet" });
+    }
+    if (cover.shift_date !== input.request_date) {
+      return res.status(409).json({ error: "That cover is for a different date" });
+    }
+    if (input.shift_event_id && cover.shift_event_id && cover.shift_event_id !== input.shift_event_id) {
+      return res.status(409).json({ error: "That cover is for a different shift" });
+    }
+    coverId = cover.id;
+  }
+
   const token = randomBytes(24).toString("base64url");
   const approvalUrl = `${appBaseUrl()}/r/${token}`;
   const messageWithLink = `${input.message}\n\nPlease respond here: ${approvalUrl}`;
@@ -57,6 +80,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       user_id: auth.user.id,
       shift_event_id: input.shift_event_id ?? null,
       clash_event_id: input.clash_event_id ?? null,
+      cover_id: coverId,
       request_date: input.request_date,
       reason: input.reason,
       boss_name: input.boss_name,

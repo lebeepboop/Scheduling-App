@@ -1,6 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { parseSchedule, parseScheduleBlocks } from "@/lib/ilmu";
 import { requireUser } from "@/lib/api-auth";
+import { coworkerShiftsSchema } from "@/lib/cover-schema";
+import { sanitizeCoworkers } from "@/lib/cover";
 import type { Event } from "@/lib/types";
 
 export const config = {
@@ -13,6 +15,11 @@ export const config = {
 // 2. { save: true, events: [...] } → save already-confirmed events to Supabase
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+
+  // Both modes require a signed-in user (checked BEFORE calling ILMU in
+  // parse mode, so anonymous traffic can never trigger an expensive call).
+  const auth = await requireUser(req);
+  if (!auth) return res.status(401).json({ error: "Sign in to import your schedule" });
 
   const { text, file, save, events: confirmedEvents } = req.body as {
     text?: string;
@@ -38,10 +45,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (valid.length === 0) {
       return res.status(400).json({ error: "Events failed validation (bad date/time format)" });
     }
+    // Optional coworkers' shifts from a multi-staff roster (cover suggestions).
+    // Validated one by one — bad rows are skipped and never block the
+    // student's own events below.
+    const coworkers = sanitizeCoworkers(Array.isArray(req.body?.coworkers) ? req.body.coworkers : []);
     // Save as the signed-in user (RLS-scoped client), so imported events
     // appear on their calendar. Null user_id rows would be hidden by RLS.
-    const auth = await requireUser(req);
-    if (!auth) return res.status(401).json({ error: "Sign in to save events" });
     try {
       const rows = valid.map((e) => ({
         kind: e.kind,
@@ -55,14 +64,53 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }));
       const { data, error } = await auth.client.from("events").insert(rows).select();
       if (error) return res.status(500).json({ error: `Failed to save: ${error.message}` });
-      return res.status(200).json({ events: data, saved: data.length });
+
+      // Coworkers: insert the new rows FIRST, then delete the user's older
+      // rows for those dates by created_at (all rows in one insert share the
+      // same created_at). A failure here must not affect the student's own
+      // events, which are already saved and reported above.
+      let savedCoworkers = 0;
+      if (coworkers.length > 0) {
+        try {
+          const coworkerRows = coworkers.map((c) => ({
+            user_id: auth.user.id,
+            staff_name: c.staff_name,
+            date: c.date,
+            start_time: c.start_time.slice(0, 5),
+            end_time: c.end_time.slice(0, 5),
+            location: c.location ?? null,
+          }));
+          const inserted = await auth.client
+            .from("roster_shifts")
+            .insert(coworkerRows)
+            .select("id, created_at");
+          if (!inserted.error && inserted.data && inserted.data.length > 0) {
+            savedCoworkers = inserted.data.length;
+            const insertedAt = (inserted.data as { created_at: string }[])[0].created_at;
+            const dates = [...new Set(coworkerRows.map((c) => c.date))];
+            const deleted = await auth.client
+              .from("roster_shifts")
+              .delete()
+              .eq("user_id", auth.user.id)
+              .in("date", dates)
+              .lt("created_at", insertedAt);
+            if (deleted.error) console.error("parse endpoint coworker delete:", deleted.error);
+          } else if (inserted.error) {
+            console.error("parse endpoint coworker insert:", inserted.error);
+          }
+        } catch (coworkerErr) {
+          console.error("parse endpoint coworker save:", coworkerErr);
+        }
+      }
+
+      return res.status(200).json({ events: data, saved: data.length, saved_coworkers: savedCoworkers });
     } catch (err: any) {
       console.error("parse endpoint save:", err);
       return res.status(500).json({ error: err.message ?? "Save failed" });
     }
   }
 
-  // --- Parse mode ---
+  // --- Parse mode --- (auth already checked above, before ILMU)
   if (!text && !file) {
     return res.status(400).json({ error: "Provide text or a file to parse" });
   }

@@ -84,9 +84,14 @@ export function firstNameOf(name: string | null | undefined): string {
 }
 
 // Extract a display name from an auth user (admin API result shape).
+// A saved display_name ("Nur Aina", "Wei Ling") is returned IN FULL and must
+// never be cut to the first word. Users without one keep the old behaviour:
+// full_name/name/email are shortened to the first word.
 export function nameOfAuthUser(user: { user_metadata?: Record<string, unknown>; email?: string } | null): string {
   if (!user) return FALLBACK_NAME;
   const meta = user.user_metadata ?? {};
+  const display = typeof meta.display_name === "string" ? meta.display_name.trim() : "";
+  if (display) return display;
   const name =
     (typeof meta.full_name === "string" && meta.full_name) ||
     (typeof meta.name === "string" && meta.name) ||
@@ -104,15 +109,23 @@ export interface SummaryRowLike {
 
 // Group approved rows by date, names first-name-only, sorted by date.
 // `namesById` maps user_id -> display name (resolved by the caller, since
-// auth admin lookups must happen in the API route).
+// auth admin lookups must happen in the API route). A row's display_name is
+// used VERBATIM (callers who append cover text — "Aina (Carmen covering)" —
+// must shorten the student's name themselves first); names from namesById
+// are shortened here as before.
 export function groupApprovedByDate(
   rows: SummaryRowLike[],
   namesById: Map<string, string>,
 ): { date: string; names: string[] }[] {
   const byDate = new Map<string, string[]>();
   for (const row of rows) {
-    const resolved = row.display_name ?? namesById.get(row.user_id ?? "") ?? FALLBACK_NAME;
-    const name = resolved === FALLBACK_NAME ? FALLBACK_NAME : firstNameOf(resolved);
+    let name: string;
+    if (row.display_name) {
+      name = row.display_name;
+    } else {
+      const resolved = namesById.get(row.user_id ?? "") ?? FALLBACK_NAME;
+      name = resolved === FALLBACK_NAME ? FALLBACK_NAME : firstNameOf(resolved);
+    }
     const list = byDate.get(row.request_date) ?? [];
     list.push(name);
     byDate.set(row.request_date, list);

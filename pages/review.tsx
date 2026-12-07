@@ -4,6 +4,7 @@ import type { Session } from "@supabase/supabase-js";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import type { ParsedEvent } from "@/lib/ilmu";
 import { applyStaffTicks, visibleStaffEvents, staffNameOfShift } from "@/lib/staff-ticks";
+import { coworkerShiftsToSave } from "@/lib/cover";
 import { expandRepeats, parseRepeatWeeks, DEFAULT_REPEAT_WEEKS, MAX_REPEAT_WEEKS } from "@/lib/expand-repeats";
 import { Alert, AppShell, Button, Card, EmptyState, EventItem, PageHeader, TextInput } from "@/components/ui";
 import styles from "./review.module.css";
@@ -124,6 +125,11 @@ export default function ReviewPage() {
           text: source,
           save: true,
           events: expanded,
+          // Other staff's shifts from a multi-staff roster, saved only to
+          // suggest who can cover. _keep/_staff never leave the client.
+          ...(myName && staffNames.length > 0
+            ? { coworkers: coworkerShiftsToSave(events, myName) }
+            : {}),
         }),
       });
       const data = await res.json();
@@ -188,6 +194,11 @@ export default function ReviewPage() {
               <Button variant="link" size="sm" onClick={() => setShowAllStaff(true)}>
                 Show everyone
               </Button>
+            </p>
+          )}
+          {myName && (
+            <p className={styles.note}>
+              We also save coworkers&apos; names and shift times, only to suggest who can cover.
             </p>
           )}
         </Card>
