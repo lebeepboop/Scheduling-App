@@ -395,11 +395,26 @@ export default function CalendarPage() {
               block
               onClick={() => {
                 setAuthMode(signUp ? "signin" : "signup");
+                setAuthRole("student");
                 setAuthError(null);
               }}
             >
               {signUp ? "Already have an account? Sign in" : "New here? Create an account"}
             </Button>
+            {!signUp && (
+              <Button
+                variant="link"
+                size="sm"
+                block
+                onClick={() => {
+                  setAuthMode("signup");
+                  setAuthRole("boss");
+                  setAuthError(null);
+                }}
+              >
+                Are you a boss? Create a boss account
+              </Button>
+            )}
           </form>
         </Card>
       </AppShell>

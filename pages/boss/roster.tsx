@@ -4,6 +4,7 @@ import { supabaseBrowser } from "@/lib/supabase-browser";
 import { APP_NAME } from "@/lib/app-name";
 import { formatMyDate } from "@/lib/boss-side";
 import { addDaysIso, formatRange, formatWeekLabel, mytWeekStartIso } from "@/lib/dates";
+import { rosterDayOptions } from "@/lib/roster-days";
 import { staffNameOfShift } from "@/lib/staff-ticks";
 import { normalizeStaffName } from "@/lib/staff-name";
 import { matchMember, shiftKey, type RosterMember, type RosterWarning } from "@/lib/workplace-roster";
@@ -89,7 +90,7 @@ function byDay<T>(shifts: T[], slot: (s: T) => string): [string, T[]][] {
 export default function BossRosterPage() {
   const router = useRouter();
   const [view, setView] = useState<View>("week");
-  const [workplace, setWorkplace] = useState<{ id: string; name: string } | null>(null);
+  const [workplace, setWorkplace] = useState<{ id: string; name: string; join_url: string } | null>(null);
   const [members, setMembers] = useState<RosterMember[]>([]);
   const [published, setPublished] = useState<PublishedShift[]>([]);
   const [weekStart, setWeekStart] = useState(mytWeekStartIso);
@@ -105,6 +106,7 @@ export default function BossRosterPage() {
   const [warnings, setWarnings] = useState<RosterWarning[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
 
   const load = useCallback(async () => {
     setState("loading");
@@ -240,7 +242,14 @@ export default function BossRosterPage() {
     const incomplete = rows.find((r) => !r.staff_name.trim() || !r.date || !r.start_time || !r.end_time);
     if (incomplete) {
       toggleRow(incomplete.id);
-      setError("Fill in the name, date and times for every shift. We've opened the first one to fix.");
+      setError("Fill in the name, day and times for every shift. We've opened the first one to fix.");
+      return;
+    }
+    // Missing or backwards roster dates get their own message from the server.
+    const outside = range.start && range.start <= range.end && rows.find((r) => r.date < range.start || r.date > range.end);
+    if (outside) {
+      toggleRow(outside.id);
+      setError("This shift is outside your roster dates. Pick another day or change the dates.");
       return;
     }
     toggleRow(null);
@@ -274,6 +283,16 @@ export default function BossRosterPage() {
       else setError(e.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function copyJoinLink() {
+    try {
+      await navigator.clipboard.writeText(workplace?.join_url ?? "");
+      setCopy("copied");
+      window.setTimeout(() => setCopy("idle"), 2000);
+    } catch {
+      setCopy("failed");
     }
   }
 
@@ -380,10 +399,16 @@ export default function BossRosterPage() {
         {unmatched.length > 0 && (
           <Card title="Who are these?">
             <p className={ui.muted} style={{ margin: "0 0 12px" }}>
-              These names don&apos;t match anyone on your team. Their shifts stay on your roster, but won&apos;t reach
-              anyone&apos;s calendar unless you pick the person.
+              {members.length > 0
+                ? "These names don't match anyone on your team. Their shifts stay on your roster, but won't reach anyone's calendar unless you pick the person."
+                : "Nobody has joined your team yet. Send them your join link, and their shifts can go to their calendar."}
             </p>
-            {unmatched.map(([key, name]) => (
+            {members.length === 0 && (
+              <p style={{ margin: "0 0 12px", fontWeight: 600, overflowWrap: "anywhere" }}>
+                {unmatched.map(([, name]) => name).join(", ")}
+              </p>
+            )}
+            {members.length > 0 && unmatched.map(([key, name]) => (
               <Select
                 key={key}
                 label={name}
@@ -393,11 +418,32 @@ export default function BossRosterPage() {
                   changed();
                 }}
                 options={[
-                  { value: "", label: `Hasn't joined ${APP_NAME}` },
+                  { value: "", label: "Not on your team yet" },
                   ...members.map((m) => ({ value: m.id, label: m.staff_name })),
                 ]}
               />
             ))}
+            {copy === "failed" && (
+              <p style={{ margin: "0 0 12px", overflowWrap: "anywhere" }}>Copy this link: {workplace?.join_url}</p>
+            )}
+            {state === "error" && <Alert tone="error">{loadError}</Alert>}
+            <div className={ui.row} style={{ flexWrap: "wrap" }}>
+              <Button size="sm" icon={copy === "copied" ? "check" : undefined} onClick={copyJoinLink}>
+                {copy === "copied" ? "Copied" : "Copy join link"}
+              </Button>
+              {/* Reloads the team only; the roster being edited stays. */}
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={state === "loading"}
+                onClick={() => {
+                  changed();
+                  void load();
+                }}
+              >
+                They&apos;ve joined, check again
+              </Button>
+            </div>
           </Card>
         )}
 
@@ -445,7 +491,12 @@ export default function BossRosterPage() {
                       onChange={(e) => update(r.id, "staff_name", e.target.value)}
                     />
                     <div className={styles.editGrid}>
-                      <TextInput label="Date" type="date" value={r.date} onChange={(e) => update(r.id, "date", e.target.value)} />
+                      <Select
+                        label="Day"
+                        value={r.date}
+                        onChange={(e) => update(r.id, "date", e.target.value)}
+                        options={rosterDayOptions(range.start, range.end, r.date)}
+                      />
                       <TextInput
                         label="Location"
                         value={r.location}
